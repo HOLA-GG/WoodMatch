@@ -29,7 +29,7 @@ Se mantienen los límites de memoria y trabajadores definidos en el proyecto. No
 
 ## Correspondencia con GitHub Actions
 
-El workflow `pilot.yml` usa el secreto `WOODMATCH_GOOGLE_SERVICES_JSON` para generar el mismo archivo cliente y la variable `WOODMATCH_API_URL` para el endpoint. El paso se omite en pull requests. Los valores personales de este computador no se suben mediante Git ni se transfieren automáticamente a Actions.
+El workflow `pilot.yml` exige el secreto `WOODMATCH_GOOGLE_SERVICES_JSON` y la variable `WOODMATCH_API_URL` para generar la beta conectada al incorporar cambios de Android a `main` o al elegir **Run workflow**. En pull requests verifica pruebas y lint sin estos valores. La configuración personal de este computador se conserva localmente. Consulta [Operación del piloto](PILOTO.md#versiones-monitoreo-y-mantenimiento) para descargar el APK de Actions.
 
 Para comparar resultados usa el mismo commit, paquete, proyecto Firebase y URL de backend. Los cambios de Android requieren recompilar; las Edge Functions se despliegan por separado. No hace falta redesplegarlas al cambiar únicamente una pantalla.
 
