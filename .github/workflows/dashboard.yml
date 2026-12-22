@@ -1,7 +1,21 @@
 name: Dashboard quality
 on:
   pull_request:
+    paths:
+      - 'dashboard/**'
+      - 'backend-tests/dashboard*.test.*'
+      - 'supabase/functions/woodmatch-admin/**'
+      - 'supabase/functions/woodmatch-dashboard/**'
+      - 'supabase/functions/woodmatch/cleanup.mjs'
+      - 'supabase/functions/woodmatch/domain.mjs'
+      - 'supabase/functions/woodmatch/firestore.mjs'
+      - 'supabase/functions/woodmatch/lifecycle.mjs'
+      - '.github/workflows/dashboard.yml'
+      - '!**/*.md'
   workflow_dispatch:
+concurrency:
+  group: dashboard-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -11,16 +25,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - run: npm ci --prefix dashboard --ignore-scripts --no-audit --no-fund
-      - run: python3 scripts/check-wiki-links.py
       - run: npm --prefix dashboard run check
       - run: npm --prefix dashboard run build
       - run: cd dashboard && npx playwright install --with-deps chromium
       - run: npm --prefix dashboard run test:web
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: dashboard-demo-screenshots
           path: docs/dashboard-*.png
@@ -28,4 +42,4 @@ jobs:
         with:
           deno-version: v2.5.6
       - run: deno check supabase/functions/woodmatch-dashboard/index.ts supabase/functions/woodmatch-admin/index.ts
-      - run: deno test --allow-env backend-tests/dashboard-edge.test.ts backend-tests/admin-edge.test.ts
+      - run: deno test --allow-env backend-tests/dashboard-edge.test.ts

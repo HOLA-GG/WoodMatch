@@ -1,0 +1,44 @@
+name: WoodMatch backend checks
+on:
+  pull_request:
+    paths:
+      - 'backend-tests/**'
+      - 'supabase/**'
+      - 'firebase.json'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - '.github/workflows/backend.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+concurrency:
+  group: backend-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend-tests/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Domain and access rules
+        run: |
+          npm ci --prefix backend-tests --no-audit --no-fund
+          npm --prefix backend-tests test
+          npm --prefix backend-tests run test:rules
+      - name: Edge authentication and type checks
+        run: |
+          deno check supabase/functions/woodmatch/index.ts supabase/functions/woodmatch/maintenance.ts supabase/functions/woodmatch-admin/index.ts
+          deno test --allow-env backend-tests/edge.test.ts backend-tests/admin-edge.test.ts
