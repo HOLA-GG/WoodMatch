@@ -6,12 +6,10 @@ on:
       - 'backend-tests/dashboard*.test.*'
       - 'supabase/functions/woodmatch-admin/**'
       - 'supabase/functions/woodmatch-dashboard/**'
-      - 'supabase/functions/woodmatch/admission.mjs'
       - 'supabase/functions/woodmatch/cleanup.mjs'
       - 'supabase/functions/woodmatch/domain.mjs'
       - 'supabase/functions/woodmatch/firestore.mjs'
       - 'supabase/functions/woodmatch/lifecycle.mjs'
-      - 'supabase/functions/woodmatch/notifications.mjs'
       - '.github/workflows/dashboard.yml'
       - '!**/*.md'
   workflow_dispatch:

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Recycling
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -66,8 +67,6 @@ import androidx.compose.ui.unit.dp
 import com.example.kotlinapp.data.model.SubaSectors
 import com.example.kotlinapp.data.model.UserRole
 import com.example.kotlinapp.data.repository.AuthRepository
-import com.example.kotlinapp.data.repository.PilotApprovalPendingException
-import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,9 +77,12 @@ fun RegisterScreen(
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("+57") }
+    var dob by remember { mutableStateOf("") }
     var city by remember { mutableStateOf("Bogotá") }
     var sectorSuba by remember { mutableStateOf("Suba Centro") }
     var sectorExpanded by remember { mutableStateOf(false) }
+    var gender by remember { mutableStateOf("Masculino") }
     var role by remember { mutableStateOf(UserRole.GENERADOR.name) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -90,7 +92,6 @@ fun RegisterScreen(
     var isLoading by remember { mutableStateOf(false) }
     var privacyAccepted by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingApproval by rememberSaveable { mutableStateOf<String?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
@@ -103,7 +104,10 @@ fun RegisterScreen(
             val res = AuthRepository.register(
                 name = name,
                 email = email,
+                phone = phone,
+                dob = dob,
                 city = city,
+                gender = gender,
                 role = role,
                 sectorSuba = sectorSuba,
                 pass = password,
@@ -113,30 +117,9 @@ fun RegisterScreen(
             if (res.isSuccess) {
                 onRegisterSuccess()
             } else {
-                val error = res.exceptionOrNull()
-                if (error is PilotApprovalPendingException) {
-                    password = ""
-                    confirmPassword = ""
-                    pendingApproval = error.message
-                } else {
-                    errorMessage = error?.message ?: "Error al registrar la cuenta."
-                }
+                errorMessage = res.exceptionOrNull()?.message ?: "Error al registrar la cuenta."
             }
         }
-    }
-
-    pendingApproval?.let { notice ->
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        ) {
-            Text("Solicitud de acceso recibida", style = MaterialTheme.typography.headlineMedium)
-            Text(notice)
-            Button(onClick = onNavigateBackToLogin, modifier = Modifier.fillMaxWidth()) {
-                Text("Volver a iniciar sesión")
-            }
-        }
-        return
     }
 
     Box(
@@ -281,6 +264,21 @@ fun RegisterScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("register_email_input")
+                    )
+
+                    // Phone (+57 Colombia)
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Teléfono (+57 y 10 dígitos)") },
+                        placeholder = { Text("+573001234567") },
+                        leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("register_phone_input")
                     )
 
                     // Sector en Suba (Ubicación Geográfica Piloto)

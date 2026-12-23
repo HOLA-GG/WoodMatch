@@ -5,7 +5,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,10 +22,6 @@ import com.example.kotlinapp.data.model.*
 import com.example.kotlinapp.data.repository.*
 import com.example.kotlinapp.ui.components.ActivityRequestCard
 import com.example.kotlinapp.ui.pilot.StatusMessage
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.MetadataChanges
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,9 +32,6 @@ fun MyActivityScreen(
     onExplore: () -> Unit,
     onEdit: (WoodWasteItem) -> Unit = {},
     onImport: (TreeReport) -> Unit = {},
-    focusedRequestId: String? = null,
-    onBack: () -> Unit = {},
-    onList: () -> Unit = {},
 ) {
     val user by AuthRepository.currentUser.collectAsState()
     val all by WoodWasteRepository.items.collectAsState()
@@ -66,8 +58,6 @@ fun MyActivityScreen(
                         importedJson =
                             withContext(Dispatchers.IO) { LegacyReports.read(context, uri) }
                         message = "Archivo leído. Revisa cada reporte antes de compartirlo."
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
                     } catch (_: Exception) {
                         message =
                             "No se pudo importar. Elige un JSON con hasta cien reportes y menor de 1 MB."
@@ -80,43 +70,16 @@ fun MyActivityScreen(
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Pair<WithdrawalRequest, String>?>(null) }
     var transitionReason by rememberSaveable { mutableStateOf("") }
-    var requestFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var requestFilter by rememberSaveable { mutableStateOf("TODAS") }
     var showImport by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(user?.uid, focusedRequestId) {
-        if (focusedRequestId == null) local = ReportRepository.getUserReports(user?.uid.orEmpty())
-    }
+    LaunchedEffect(user?.uid) { local = ReportRepository.getUserReports(user?.uid.orEmpty()) }
     fun transition(request: WithdrawalRequest, action: String) {
         if (busy) return
         transitionReason = ""
         pending = request to action
     }
     val mine = all.filter { it.authorId == user?.uid }
-    val ownRequests = requests.filter { user != null && (it.authorId == user?.uid || it.requesterId == user?.uid) }
-    val active = ownRequests.filter { it.isPending || it.isAccepted }
-    val actionRequired = active.filter { it.nextStep(it.authorId == user?.uid).requiresAction }
-    val selectedFilter = requestFilter ?: when {
-        actionRequired.isNotEmpty() -> "ACCION"
-        active.isNotEmpty() -> "ACTIVAS"
-        else -> "CERRADAS"
-    }
-    val visibleRequests = when (selectedFilter) {
-        "ACCION" -> actionRequired.sortedBy { it.nextStep(it.authorId == user?.uid).deadline ?: Long.MAX_VALUE }
-        "ACTIVAS" -> active.sortedByDescending { it.updatedAt }
-        else -> ownRequests.filter { it.isClosed }.sortedByDescending { it.updatedAt }
-    }
-    if (focusedRequestId != null) {
-        FocusedWithdrawal(
-            id = focusedRequestId,
-            uid = user?.uid,
-            items = all,
-            busy = busy,
-            message = message,
-            onBack = onBack,
-            onList = onList,
-            transition = ::transition,
-            notify = { message = it },
-        )
-    } else LazyColumn(
+    LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(vertical = 20.dp),
@@ -124,8 +87,8 @@ fun MyActivityScreen(
         item {
             ActivityHero(
                 publications = mine.size,
-                active = active.size,
-                completed = ownRequests.count { it.isCompleted },
+                active = requests.count { it.isPending || it.isAccepted },
+                completed = requests.count { it.isCompleted },
             )
         }
         if (loading || importing || busy) {
@@ -179,44 +142,6 @@ fun MyActivityScreen(
             }
         }
         message?.let { text -> item { StatusMessage(text) } }
-        item {
-            ActivitySection(
-                Icons.Default.Handshake, "Solicitudes y retiros",
-                "Revisa primero lo que requiere tu acción", ownRequests.size,
-            )
-        }
-        if (ownRequests.isEmpty() && !loading && AuthRepository.isAuthenticated)
-            item {
-                ActivityEmptyCard(
-                    Icons.Default.Handshake,
-                    "Aún no tienes solicitudes",
-                    "Aquí podrás seguir, coordinar y confirmar tus entregas.",
-                )
-            }
-        if (ownRequests.isNotEmpty()) {
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "ACCION" to "Requiere tu acción",
-                        "ACTIVAS" to "En curso",
-                        "CERRADAS" to "Historial",
-                    ).forEach { (value, label) ->
-                        FilterChip(
-                            selected = selectedFilter == value,
-                            onClick = { requestFilter = value },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-            }
-            if (visibleRequests.isEmpty()) item { Text("No hay solicitudes en este grupo.") }
-            items(visibleRequests, key = { "request_${it.id}" }) { request ->
-                ActivityRequestCard(
-                    request, all.find { it.id == request.wasteId }, request.authorId == user?.uid, busy,
-                    transition = { transition(request, it) }, notify = { message = it },
-                )
-            }
-        }
         item {
             ActivitySection(
                 Icons.Default.Forest, "Mis publicaciones",
@@ -361,6 +286,33 @@ fun MyActivityScreen(
                 }
             }
         }
+        item {
+            ActivitySection(
+                Icons.Default.Handshake, "Solicitudes e historial",
+                "Sigue cada paso de tus entregas", requests.size,
+            )
+        }
+        if (requests.isEmpty() && !loading && AuthRepository.isAuthenticated)
+            item {
+                ActivityEmptyCard(
+                    Icons.Default.Handshake,
+                    "Las conexiones crecen aquí",
+                    "Al solicitar un material o recibir una solicitud, podrás coordinar y confirmar la entrega desde este espacio.",
+                )
+            }
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("TODAS" to "Todas", "ACTIVAS" to "En proceso", "COMPLETADA" to "Completadas", "CANCELADA" to "Canceladas", "RECHAZADA" to "Rechazadas", "VENCIDA" to "Vencidas").forEach { (value,label) ->
+                    FilterChip(selected = requestFilter == value, onClick = { requestFilter = value }, label = { Text(label) })
+                }
+            }
+        }
+        val visibleRequests = requests.filter { requestFilter == "TODAS" || (requestFilter == "ACTIVAS" && (it.isPending || it.isAccepted)) || it.status == requestFilter }
+        if (visibleRequests.isEmpty() && requests.isNotEmpty()) item { Text("No hay solicitudes en este estado.") }
+        items(visibleRequests, key = { "request_${it.id}" }) { request ->
+            ActivityRequestCard(request, all.find { it.id == request.wasteId }, request.authorId == user?.uid, busy,
+                transition = { transition(request, it) }, notify = { message = it })
+        }
     }
 
     pending?.let { (request, action) ->
@@ -412,81 +364,6 @@ fun MyActivityScreen(
     }
 }
 
-
-private sealed interface WithdrawalLookup {
-    data object Loading : WithdrawalLookup
-    data object Unavailable : WithdrawalLookup
-    data class Found(val request: WithdrawalRequest) : WithdrawalLookup
-}
-
-@Composable
-private fun FocusedWithdrawal(
-    id: String,
-    uid: String?,
-    items: List<WoodWasteItem>,
-    busy: Boolean,
-    message: String?,
-    onBack: () -> Unit,
-    onList: () -> Unit,
-    transition: (WithdrawalRequest, String) -> Unit,
-    notify: (String) -> Unit,
-) {
-    var retry by remember(id, uid) { mutableIntStateOf(0) }
-    var state by remember(id, uid, retry) { mutableStateOf<WithdrawalLookup>(WithdrawalLookup.Loading) }
-    DisposableEffect(id, uid, retry) {
-        val listener = if (uid == null || !AuthRepository.isAuthenticated) null else {
-            FirebaseFirestore.getInstance().collection("withdrawal_requests").document(id)
-                .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-                    if (!AuthRepository.isAuthenticated || AuthRepository.currentUser.value?.uid != uid) {
-                        state = WithdrawalLookup.Unavailable
-                    } else if (error != null) {
-                        state = WithdrawalLookup.Unavailable
-                    } else if (snapshot != null && !snapshot.metadata.isFromCache) {
-                        val model = runCatching { snapshot.toObject(WithdrawalRequest::class.java) }.getOrNull()
-                        state = if (model != null && (model.authorId == uid || model.requesterId == uid))
-                            WithdrawalLookup.Found(model.copy(id = snapshot.id))
-                        else WithdrawalLookup.Unavailable
-                    }
-                }
-        }
-        onDispose { listener?.remove() }
-    }
-    LaunchedEffect(id, uid, retry) {
-        delay(12_000)
-        if (state == WithdrawalLookup.Loading) state = WithdrawalLookup.Unavailable
-    }
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(vertical = 20.dp),
-    ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-                Text("Detalle del retiro", style = MaterialTheme.typography.headlineSmall)
-            }
-        }
-        message?.let { item { StatusMessage(it) } }
-        when (val result = state) {
-            WithdrawalLookup.Loading -> item {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("Comprobando tu solicitud…")
-            }
-            WithdrawalLookup.Unavailable -> item {
-                StatusMessage("No pudimos abrir esta solicitud. Puede haber dejado de estar disponible o faltar conexión.")
-                TextButton(onClick = { retry++ }) { Text("Volver a intentar") }
-            }
-            is WithdrawalLookup.Found -> item(key = result.request.id) {
-                ActivityRequestCard(
-                    result.request, items.find { it.id == result.request.wasteId },
-                    result.request.authorId == uid, busy,
-                    transition = { transition(result.request, it) }, notify = notify,
-                )
-            }
-        }
-        item { TextButton(onClick = onList) { Text("Ver toda mi actividad") } }
-    }
-}
 
 @Composable
 private fun ActivityHero(publications: Int, active: Int, completed: Int) {

@@ -1,9 +1,8 @@
 package com.example.kotlinapp.data.repository
 
 import com.example.kotlinapp.data.model.User
+import com.example.kotlinapp.BuildConfig
 import com.example.kotlinapp.data.model.UserRole
-import com.example.kotlinapp.data.network.PilotApi
-import com.example.kotlinapp.data.network.PilotApiException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuthException
@@ -12,19 +11,12 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
 import kotlinx.coroutines.CancellationException
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Source
-import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 
-class PilotApprovalPendingException(message: String) : Exception(message)
-
 object AuthRepository {
-    data class SessionNotice(val message: String, val canRetry: Boolean)
-
     private val auth: FirebaseAuth? by lazy {
         try {
             FirebaseAuth.getInstance()
@@ -43,76 +35,16 @@ object AuthRepository {
 
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser: StateFlow<User?> = _currentUser.asStateFlow()
-    private val _sessionNotice = MutableStateFlow<SessionNotice?>(null)
-    val sessionNotice: StateFlow<SessionNotice?> = _sessionNotice.asStateFlow()
 
     fun ensureFirebaseSession() { /* No crear sesiones anónimas para operaciones protegidas. */ }
 
-    suspend fun restoreSession(): Boolean {
-        val uid = auth?.currentUser?.takeUnless { it.isAnonymous }?.uid ?: return false
-        _sessionNotice.value = null
-        _currentUser.value = null
-        return try {
-            establishSession(uid)
-            true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            rejectSession(error)
-            false
+    suspend fun restoreSession() {
+        val uid = auth?.currentUser?.takeUnless { it.isAnonymous }?.uid ?: return
+        _currentUser.value = fetchUserProfile(uid)
+        if (_currentUser.value != null && com.example.kotlinapp.data.network.PilotApi.configured) {
+            runCatching { com.example.kotlinapp.data.network.PilotApi.call("clientAccess") }
+                .onFailure { if (it.message?.contains("panel web", ignoreCase = true) == true) logout() }
         }
-    }
-
-    private suspend fun establishSession(uid: String): User {
-        PilotApi.verifyClientAccess(uid)
-        val profile = fetchUserProfile(uid)
-            ?: throw PilotApiException(403, "account", "No se pudo encontrar tu perfil del piloto.")
-        if (auth?.currentUser?.uid != uid) {
-            throw PilotApiException(401, "auth", "Vuelve a iniciar sesión para continuar.")
-        }
-        _currentUser.value = profile
-        return profile
-    }
-
-    private fun rejectSession(error: Exception): SessionNotice {
-        _currentUser.value = null
-        val notice = when (error) {
-            is PilotApiException -> SessionNotice(
-                when (error.code) {
-                    "pilot_pending" -> "Tu cuenta está pendiente de aprobación. Contacta al equipo del piloto."
-                    "web_only" -> "Esta cuenta se administra desde el panel web de WoodMatch."
-                    "auth" -> "La sesión ya no está disponible. Inicia sesión de nuevo."
-                    "not_configured" -> "Esta versión todavía no está conectada al piloto. Puedes explorar como invitado."
-                    "account" -> "El perfil no está disponible. Si conservas tu cuenta, consulta al equipo del piloto."
-                    else -> if (error.status >= 500) "No pudimos comprobar tu acceso. Intenta de nuevo."
-                        else error.message.orEmpty()
-                },
-                error.status >= 500 && error.code != "not_configured",
-            )
-            is FirebaseNetworkException, is IOException ->
-                SessionNotice("Sin conexión para comprobar tu acceso. Vuelve a intentar cuando tengas Internet.", true)
-            is FirebaseFirestoreException -> if (error.code in setOf(
-                    FirebaseFirestoreException.Code.UNAVAILABLE,
-                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-                )) SessionNotice("No pudimos cargar tu perfil. Comprueba la conexión e inténtalo de nuevo.", true)
-                else SessionNotice("No pudimos cargar tu perfil del piloto.", false)
-            is FirebaseTooManyRequestsException ->
-                SessionNotice("Hay demasiados intentos. Espera unos minutos antes de volver a intentar.", false)
-            is FirebaseAuthException -> SessionNotice(
-                when (error.errorCode) {
-                    "ERROR_INVALID_CREDENTIAL", "ERROR_INVALID_LOGIN_CREDENTIALS",
-                    "ERROR_WRONG_PASSWORD", "ERROR_USER_NOT_FOUND" -> "Correo o contraseña incorrectos."
-                    "ERROR_USER_DISABLED" -> "Tu cuenta no está disponible."
-                    else -> "No se pudo iniciar sesión. Revisa tus datos e inténtalo de nuevo."
-                },
-                false,
-            )
-            else -> SessionNotice("No pudimos comprobar tu acceso. Intenta de nuevo.", true)
-        }
-        val withCredential = notice.copy(canRetry = notice.canRetry && auth?.currentUser != null)
-        if (!withCredential.canRetry) auth?.signOut()
-        _sessionNotice.value = withCredential
-        return withCredential
     }
 
     val isAuthenticated: Boolean
@@ -136,7 +68,6 @@ object AuthRepository {
     }
 
     suspend fun login(email: String, pass: String): Result<User> {
-        _sessionNotice.value = null
         val trimmedEmail = email.trim()
         if (!validateEmail(trimmedEmail)) {
             return Result.failure(Exception("El correo ingresado no tiene un formato válido."))
@@ -149,21 +80,40 @@ object AuthRepository {
             Exception("El inicio de sesión todavía no está disponible en esta versión.")
         )
         return try {
-            logout()
             val res = firebaseAuth.signInWithEmailAndPassword(trimmedEmail, pass).await()
             val uid = res.user?.uid ?: error("No se pudo iniciar sesión.")
-            Result.success(establishSession(uid))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Result.failure(Exception(rejectSession(error).message))
+            val profile = fetchUserProfile(uid) ?: error("No se pudo cargar tu perfil. Comprueba tu conexión e inténtalo de nuevo.")
+            _currentUser.value = profile
+            if (com.example.kotlinapp.data.network.PilotApi.configured)
+                com.example.kotlinapp.data.network.PilotApi.call("clientAccess")
+            Result.success(profile)
+        } catch (e: Exception) {
+            firebaseAuth.signOut()
+            _currentUser.value = null
+            val message = when {
+                e.message?.contains("panel web", ignoreCase = true) == true ->
+                    "Esta cuenta se administra desde el panel web de WoodMatch."
+                e.message?.contains("password", ignoreCase = true) == true ||
+                e.message?.contains("credential", ignoreCase = true) == true ->
+                    "Contraseña o credenciales incorrectas."
+                e.message?.contains("user-not-found", ignoreCase = true) == true ||
+                e.message?.contains("no user record", ignoreCase = true) == true ->
+                    "No se encontró ninguna cuenta registrada con este correo."
+                e.message?.contains("network", ignoreCase = true) == true ->
+                    "Error de conexión de red."
+                else -> "No se pudo iniciar sesión. Revisa tus datos y tu conexión."
+            }
+            Result.failure(Exception(message))
         }
     }
 
     suspend fun register(
         name: String,
         email: String,
+        phone: String,
+        dob: String,
         city: String,
+        gender: String,
         role: String,
         sectorSuba: String,
         pass: String,
@@ -171,9 +121,11 @@ object AuthRepository {
     ): Result<User> {
         val trimmedName = name.trim()
         val trimmedEmail = email.trim()
+        val trimmedPhone = phone.trim()
 
         if (trimmedName.isBlank() || trimmedName.length > 120) return Result.failure(Exception("El nombre debe tener entre 1 y 120 caracteres."))
         if (!validateEmail(trimmedEmail)) return Result.failure(Exception("Correo electrónico inválido."))
+        if (!validatePhone(trimmedPhone)) return Result.failure(Exception("El teléfono debe comenzar con +57 y tener 10 dígitos."))
         if (city.isBlank()) return Result.failure(Exception("La ciudad o municipio es requerida."))
         if (!validatePassword(pass)) return Result.failure(Exception("La contraseña debe tener al menos 8 caracteres, 1 mayúscula, 1 minúscula y 1 número."))
         if (pass != confirmPass) return Result.failure(Exception("Las contraseñas no coinciden."))
@@ -188,15 +140,11 @@ object AuthRepository {
         val firebaseAuth = auth ?: return Result.failure(
             Exception("El registro todavía no está disponible en esta versión.")
         )
-        val db = firestore ?: return Result.failure(Exception("El registro del piloto no está disponible en esta versión."))
-        if (!PilotApi.configured) return Result.failure(
-            Exception("Esta versión todavía no está conectada al piloto.")
-        )
-        val newUid = try {
+        var newUid = ""
+
+        try {
             val res = firebaseAuth.createUserWithEmailAndPassword(trimmedEmail, pass).await()
-            res.user?.uid ?: error("No se creó la cuenta.")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+            newUid = res.user?.uid ?: error("No se creó la cuenta.")
         } catch (e: Exception) {
             val msg = when {
                 e.message?.contains("email-already-in-use", ignoreCase = true) == true ->
@@ -212,51 +160,42 @@ object AuthRepository {
             uid = newUid,
             name = trimmedName,
             email = trimmedEmail,
+            phone = trimmedPhone,
+            dob = "",
             city = city,
+            gender = "",
             role = sanitizedRole,
             sectorSuba = sectorSuba.ifBlank { "Suba Centro" }
         )
 
-        try {
-            val data = hashMapOf(
-                "uid" to newUser.uid,
-                "name" to newUser.name,
-                "email" to newUser.email,
-                "city" to newUser.city,
-                "role" to newUser.role,
-                "sectorSuba" to newUser.sectorSuba,
-                "privacyVersion" to com.example.kotlinapp.ui.components.PRIVACY_VERSION,
-                "privacyAcceptedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-            )
-            db.collection("users").document(newUid).set(data).await()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            runCatching { firebaseAuth.currentUser?.takeIf { it.uid == newUid }?.delete()?.await() }
-            firebaseAuth.signOut()
-            return Result.failure(Exception("No se pudo guardar el perfil. Vuelve a intentar el registro."))
-        }
-
-        return try {
-            Result.success(establishSession(newUid))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            val notice = rejectSession(error)
-            if (error is PilotApiException && error.code == "pilot_pending") {
-                Result.failure(PilotApprovalPendingException(
-                    "Tu perfil ya está registrado. Inicia sesión cuando el equipo del piloto confirme tu acceso."
-                ))
-            } else {
-                Result.failure(Exception(
-                    "Tu perfil ya está registrado. Vuelve a iniciar sesión para comprobar tu acceso. " + notice.message
-                ))
+        firestore?.let { db ->
+            try {
+                val data = hashMapOf(
+                    "uid" to newUser.uid,
+                    "name" to newUser.name,
+                    "email" to newUser.email,
+                    "phone" to newUser.phone,
+                    "dob" to newUser.dob,
+                    "city" to newUser.city,
+                    "gender" to newUser.gender,
+                    "role" to newUser.role,
+                    "sectorSuba" to newUser.sectorSuba,
+                    "privacyVersion" to com.example.kotlinapp.ui.components.PRIVACY_VERSION,
+                    "privacyAcceptedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                db.collection("users").document(newUid).set(data).await()
+            } catch (e: Exception) {
+                runCatching { firebaseAuth.currentUser?.delete()?.await() }
+                firebaseAuth.signOut()
+                return Result.failure(Exception("No se pudo guardar el perfil. Vuelve a intentar el registro."))
             }
         }
+
+        _currentUser.value = newUser
+        return Result.success(newUser)
     }
 
     fun loginAsGuest() {
-        logout()
         _currentUser.value = User(
             uid = "guest_explore",
             name = "Invitado Circular",
@@ -335,7 +274,6 @@ object AuthRepository {
             auth?.signOut()
         } catch (_: Exception) {}
         _currentUser.value = null
-        _sessionNotice.value = null
     }
 
     /** Older call sites keep this signature; role and region remain the registered values. */
@@ -347,7 +285,7 @@ object AuthRepository {
         val trimmedPhone = phone.trim()
         if (trimmedName.isBlank() || trimmedName.length > 120)
             return Result.failure(Exception("El nombre debe tener entre 1 y 120 caracteres."))
-        if (trimmedPhone.isNotEmpty() && !validatePhone(trimmedPhone))
+        if (!validatePhone(trimmedPhone))
             return Result.failure(Exception("El teléfono debe comenzar con +57 y tener 10 dígitos."))
         if (role != current.role)
             return Result.failure(Exception("El rol se elige al registrarte y no se cambia desde el perfil."))
@@ -356,7 +294,7 @@ object AuthRepository {
             db.collection("users").document(current.uid).update(
                 mapOf(
                     "name" to trimmedName,
-                    "phone" to if (trimmedPhone.isEmpty()) com.google.firebase.firestore.FieldValue.delete() else trimmedPhone,
+                    "phone" to trimmedPhone,
                     "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -383,8 +321,9 @@ object AuthRepository {
         logout()
     }
 
-    private suspend fun fetchUserProfile(uid: String): User? =
-        firestore?.collection("users")?.document(uid)?.get(Source.SERVER)?.await()?.let { doc ->
+    private suspend fun fetchUserProfile(uid: String): User? {
+        return try {
+            firestore?.collection("users")?.document(uid)?.get()?.await()?.let { doc ->
                 if (doc.exists()) {
                     val email = auth?.currentUser?.takeIf { it.uid == uid }?.email ?: doc.getString("email").orEmpty()
                     val fallbackName = email.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "Usuario" }
@@ -400,6 +339,10 @@ object AuthRepository {
                         sectorSuba = doc.getString("sectorSuba") ?: "Suba Centro"
                     )
                 } else null
+            }
+        } catch (_: Exception) {
+            null
         }
+    }
 }
 

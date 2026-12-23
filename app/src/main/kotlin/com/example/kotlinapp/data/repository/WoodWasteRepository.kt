@@ -6,7 +6,6 @@ import com.example.kotlinapp.data.model.*
 import com.example.kotlinapp.data.network.PilotApi
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.Query
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -129,9 +128,8 @@ object WoodWasteRepository {
         }
         val activeQuery =
             db.collection("wood_wastes")
-                .whereEqualTo("schemaVersion", PRIVATE_LOCATION_SCHEMA)
+                .whereIn("schemaVersion", listOf(2, 3))
                 .whereIn("status", listOf("HALLAZGO", "DISPONIBLE", "RESERVADO"))
-                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(100)
         listeners +=
             activeQuery.addSnapshotListener(
@@ -213,10 +211,6 @@ object WoodWasteRepository {
         editing: Boolean = item.revision > 0,
     ): Result<String> = runCatching {
         check(AuthRepository.isAuthenticated) { "Inicia sesión para publicar." }
-        val access = PilotApi.call("clientAccess")
-        check(access.optInt("locationPrivacyVersion") >= PRIVATE_LOCATION_SCHEMA) {
-            "El servicio todavía no admite ubicaciones privadas. Tu borrador se conserva."
-        }
         var path = item.imagePath
         if (localPhoto != null) {
             val bytes =
@@ -278,17 +272,6 @@ object WoodWasteRepository {
         if (item.imagePath != null)
             PilotApi.call("photoUrl", mapOf("id" to item.id)).getString("url")
         else item.imageUri
-
-    suspend fun publicationLocation(
-        id: String,
-        requestId: String? = null,
-    ): PickupPoint {
-        val point = PilotApi.call("publicationLocation", mapOf("id" to id, "requestId" to requestId))
-        return PickupPoint(
-            point.getDouble("exactLatitude"),
-            point.getDouble("exactLongitude"),
-        )
-    }
 
     suspend fun publishWasteItem(item: WoodWasteItem): Result<String> =
         saveEntry(

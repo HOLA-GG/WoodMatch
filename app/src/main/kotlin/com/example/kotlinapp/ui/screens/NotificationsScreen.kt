@@ -22,7 +22,6 @@ fun NotificationsScreen(onBack: () -> Unit, onOpen: (String, String) -> Unit) {
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var opening by remember { mutableStateOf<String?>(null) }
     suspend fun load() {
         loading=true
         runCatching { val list=PilotApi.call("myNotifications").getJSONArray("notifications"); rows=(0 until list.length()).map { list.getJSONObject(it) } }
@@ -41,27 +40,10 @@ fun NotificationsScreen(onBack: () -> Unit, onOpen: (String, String) -> Unit) {
         error?.let { item { Text(it,color=MaterialTheme.colorScheme.error) } }
         if(rows.isEmpty() && !loading) item { Text("Aquí aparecerán las novedades de tus solicitudes y las respuestas de soporte.") }
         items(rows,key={it.getString("id")}) { row ->
-            Card(Modifier.fillMaxWidth().clickable(enabled = opening == null) {
-                if (opening != null) return@clickable
-                val id = row.getString("id")
-                opening = id
-                scope.launch {
-                    try {
-                        if (!row.optBoolean("read")) {
-                            PilotApi.call("markNotificationRead", mapOf("id" to id))
-                            rows = rows.map { if (it.optString("id") == id) JSONObject(it.toString()).put("read", true) else it }
-                        }
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        error = "No se pudo marcar el aviso como leído."
-                    } finally {
-                        opening = null
-                    }
-                    // The destination confirms its own access, so a failed read marker doesn't block it.
-                    onOpen(row.optString("requestId"), row.optString("caseId"))
-                }
-            },colors=CardDefaults.cardColors(containerColor=if(row.optBoolean("read")) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer)) {
+            Card(Modifier.fillMaxWidth().clickable { scope.launch {
+                runCatching { PilotApi.call("markNotificationRead",mapOf("id" to row.getString("id"))) }
+                    .onSuccess { onOpen(row.optString("requestId"),row.optString("caseId")) }.onFailure { error=it.message }
+            } },colors=CardDefaults.cardColors(containerColor=if(row.optBoolean("read")) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(row.optString("title"),style=MaterialTheme.typography.titleMedium)
                     Text(row.optString("body"))

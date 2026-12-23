@@ -1,6 +1,5 @@
-import { PHOTO_BUDGET_MAX_BYTES, requireThat, safeId } from "../woodmatch/domain.mjs";
+import { requireThat, safeId } from "../woodmatch/domain.mjs";
 import { enqueueNotice } from "../woodmatch/lifecycle.mjs";
-import { pilotAdmissionStatus } from "../woodmatch/admission.mjs";
 const text = (v, max) => typeof v === "string" ? v.trim().slice(0, max) : "";
 const hash = async (value) =>
   Array.from(
@@ -15,24 +14,6 @@ export async function adminOperation(
   data = {},
 ) {
   requireThat(actor.webAdmin === true, 403, "permission", "Acceso denegado.");
-  if (operation === "pilotStatus") {
-    const [admission, job, photos] = await Promise.all([
-      pilotAdmissionStatus(db),
-      db.get("maintenance/status"),
-      db.get("photo_budget/global"),
-    ]);
-    return {
-      admission,
-      maintenance: {
-        ok: job?.ok ?? null,
-        lastSuccessAt: job?.lastSuccessAt ?? null,
-        expired: job?.expired ?? null,
-        noticesProcessed: job?.material?.processed ?? null,
-        noticesDelivered: job?.material?.delivered ?? null,
-      },
-      photos: { reservedBytes: photos?.bytes ?? 0, limitBytes: PHOTO_BUDGET_MAX_BYTES },
-    };
-  }
   if (operation === "cases") {
     const rows = await db.all("support_cases");
     return {

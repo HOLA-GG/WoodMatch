@@ -35,7 +35,6 @@ let providerStatus = 200;
 let providerErrorCode = "UNKNOWN";
 let providerFailure = "";
 let quotaCount = 0;
-let pilotConfig: Record<string, unknown> | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.includes("service_accounts/v1/jwk")) {
@@ -62,11 +61,6 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (url.includes("/account_tombstones/")) {
     return new Response("{}", { status: 404 });
-  }
-  if (url.endsWith("/pilot_access/community")) {
-    return pilotConfig === null
-      ? new Response("{}", { status: 404 })
-      : Response.json({ fields: encode(pilotConfig).mapValue.fields });
   }
   if (url.includes("/ai_quotas/")) {
     return quotaCount
@@ -215,20 +209,6 @@ Deno.test("web-only administrators cannot enter the Android community", async ()
   } finally {
     if (previous === undefined) Deno.env.delete("WOODMATCH_ADMIN_UIDS");
     else Deno.env.set("WOODMATCH_ADMIN_UIDS", previous);
-  }
-});
-Deno.test("connected access follows pilot admission and pause leaves approved accounts active", async () => {
-  try {
-    pilotConfig = { mode: "enforced", accepting: false, approvedUids: [] };
-    const pending = await call("clientAccess", {}, await token());
-    equal(pending.status, 403);
-    equal((await pending.json()).error.code, "pilot_pending");
-    pilotConfig.approvedUids = ["fixture"];
-    const approved = await call("clientAccess", {}, await token());
-    equal(approved.status, 200);
-    equal((await approved.json()).data.locationPrivacyVersion, 4);
-  } finally {
-    pilotConfig = null;
   }
 });
 Deno.test("disabled or revoked accounts cannot reach provider or data operations", async () => {

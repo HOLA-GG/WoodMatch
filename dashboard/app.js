@@ -330,8 +330,6 @@ async function render() {
           ? "users"
           : page === "Auditoría"
           ? "audit"
-          : page === "Operación"
-          ? "pilotStatus"
           : "cases",
       );}
     if (run !== generation) return;
@@ -401,23 +399,6 @@ async function render() {
           "muted",
         ),
       );
-    } else if (page === "Operación") {
-      const { admission, maintenance, photos } = body;
-      const stats = el("div", undefined, "stats");
-      const mib = 1024 * 1024;
-      stats.append(
-        card("Participantes aprobados", admission.approved, `Máximo ${admission.capacity}`),
-        card("Reserva para fotos (MiB)", photos.reservedBytes / mib, `Tope interno ${photos.limitBytes / mib} MiB`),
-        card("Solicitudes vencidas", maintenance.expired, "Último ciclo registrado"),
-        card("Lotes de avisos completados", maintenance.noticesDelivered,
-          maintenance.noticesProcessed == null ? "Sin registro" : `Procesadas: ${maintenance.noticesProcessed}`),
-      );
-      const admissionLabel = !admission.enforced ? "Admisión aún sin activar"
-        : admission.accepting ? "Aprobaciones abiertas" : "Aprobaciones en pausa";
-      const maintenanceLabel = maintenance.ok == null ? "Sin ejecución registrada"
-        : maintenance.ok ? "Última ejecución correcta" : "La última ejecución falló";
-      view.append(stats, el("p", admissionLabel, "notice"), el("p", maintenanceLabel, "notice"),
-        el("p", `Último ciclo correcto: ${date(maintenance.lastSuccessAt)}`, "muted"));
     } else if (page === "Incidentes") {
       view.append(
         table(
