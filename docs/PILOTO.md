@@ -84,11 +84,11 @@ Probar como mínimo: cámara/galería/cancelación; rotación mientras se usa la
 
 ## Versiones, monitoreo y mantenimiento
 
-GitHub Actions separa las comprobaciones de Android, backend, panel y wiki. En un PR de Android ejecuta pruebas unitarias y lint sin cargar la configuración del piloto. Al incorporar cambios de Android a `main`, el workflow **WoodMatch pilot** genera el APK conectado y lo deja como artefacto por 14 días. Los cambios de documentación, panel o backend por sí solos quedan fuera de la compilación Android. Los cambios al workflow de Android también activan su validación.
+GitHub Actions separa las comprobaciones de Android, backend, panel y wiki. Los PR de Android y los cambios Android de `main` ejecutan pruebas unitarias y lint. Al incorporar cambios de la aplicación a `main`, el workflow **WoodMatch pilot** genera el APK conectado por 14 días. Un cambio solo de pruebas activa la verificación, y los cambios de documentación, panel o backend por sí solos quedan fuera de la compilación Android.
 
-Para probar una rama antes de fusionarla, selecciona **Actions → WoodMatch pilot → Run workflow**, elige la rama y descarga `woodmatch-beta-<commit>` cuando termine. La opción **Also validate the unsigned release APK and AAB** añade las comprobaciones de empaquetado de release a esa ejecución. El archivo que se adjunta es el APK beta con firma de depuración.
+Para probar una rama antes de fusionarla, selecciona **Actions → WoodMatch pilot → Run workflow** y elige la rama. La ejecución adjunta `woodmatch-beta-debug-<commit>` o, si configuraste la firma estable, `woodmatch-beta-<commit>`. Ambas usan un `versionCode` calculado a partir del número de ejecución. La opción **Also validate the unsigned release APK and AAB** añade comprobaciones de empaquetado. Consulta la [guía de puesta en servicio](AUDITORIA_PILOTO_100.md#orden-de-puesta-en-servicio) para habilitar la beta firmada.
 
-Para la beta conectada, configura en GitHub el secreto `WOODMATCH_GOOGLE_SERVICES_JSON` y la variable `WOODMATCH_API_URL`. El workflow se detiene en el primer paso si falta alguno o si la configuración no coincide con el paquete Android esperado. Las claves privadas de los proveedores pertenecen al servidor.
+Para la beta conectada, configura en GitHub el secreto `WOODMATCH_GOOGLE_SERVICES_JSON` y la variable `WOODMATCH_API_URL`. La preparación del APK conectado falla si falta alguno o si el paquete Android no coincide. Las claves privadas de los proveedores pertenecen al servidor.
 
 Crashlytics está desactivado hasta que la persona acepta compartir diagnósticos en Perfil. La app registra errores remotos mediante operación y estado, sin adjuntar cuerpos ni excepciones que contengan datos. Los logs de Edge contienen únicamente versión, operación reconocida, correlación, resultado y duración. El historial de negocio se guarda en documentos privados de eventos; no se reemplaza por los logs efímeros del plan gratuito.
 

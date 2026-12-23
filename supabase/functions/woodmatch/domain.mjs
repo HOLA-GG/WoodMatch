@@ -1,4 +1,5 @@
 import { RESPONSE_WINDOW, pickupDeadline, expireRequest, reschedule, movement, notifyParticipants, validFutureDate } from "./lifecycle.mjs";
+import { enqueueMaterialNotice } from "./notifications.mjs";
 // Shared by the Edge Function and deterministic Node tests. No provider keys here.
 export class Fault extends Error {
   constructor(status, code, message) {
@@ -29,16 +30,18 @@ export const safeId = (value) => {
   );
   return value;
 };
-export const SECTORS = [
-  "Suba Centro",
-  "Niza / La Colina",
-  "El Rincón",
-  "Tibabuyes",
-  "San José de Bavaria",
-  "Britalia / Carmelo",
-  "Lombardía / Compartir",
-  "Guaymaral / Torca",
-];
+// Fixed reference points describe the sector without using the owner's coordinates.
+const sectorPoints = new Map([
+  ["Suba Centro", [4.7472, -74.0841]],
+  ["Niza / La Colina", [4.7214, -74.0725]],
+  ["El Rincón", [4.7335, -74.0952]],
+  ["Tibabuyes", [4.7431, -74.1167]],
+  ["San José de Bavaria", [4.7645, -74.0583]],
+  ["Britalia / Carmelo", [4.7501, -74.0558]],
+  ["Lombardía / Compartir", [4.7490, -74.1030]],
+  ["Guaymaral / Torca", [4.8050, -74.0380]],
+]);
+export const SECTORS = [...sectorPoints.keys()];
 export const MATERIALS = [
   "Árbol",
   "Podas y ramas",
@@ -50,14 +53,97 @@ export const MATERIALS = [
 ];
 export const CATEGORIES = ["BIOMASA", "ESTANDAR", "FINA"];
 export const PRIVACY_VERSION = "2026-PILOTO-2";
+export const PRIVATE_LOCATION_SCHEMA = 4;
+export const PHOTO_BUDGET_MAX_BYTES = 700 * 1024 * 1024;
 export const publicItem = (item) =>
-  item && item.schemaVersion >= 2 &&
+  item && item.schemaVersion === PRIVATE_LOCATION_SCHEMA &&
   ["DISPONIBLE", "RESERVADO", "HALLAZGO"].includes(item.status);
 export const participant = (request, uid) =>
   request && [request.authorId, request.requesterId].includes(uid);
 export const canReadItem = (item, uid) =>
   item &&
-  (publicItem(item) || item.authorId === uid || item.completedBy === uid);
+  (item.authorId === uid || (item.schemaVersion === PRIVATE_LOCATION_SCHEMA &&
+    (publicItem(item) || item.completedBy === uid)));
+
+export const canReadPhoto = (item, uid) => Boolean(item &&
+  (item.authorId === uid || (item.schemaVersion === PRIVATE_LOCATION_SCHEMA &&
+    (["DISPONIBLE", "HALLAZGO"].includes(item.status) ||
+      (item.status === "RESERVADO" && item.reservedBy === uid) ||
+      (item.status === "APROVECHADO" && item.completedBy === uid)))));
+
+export function ownedPhotoPath(path, uid, id) {
+  return typeof path === "string" && path.startsWith(`${uid}/${id}/`) &&
+    /^[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\.jpg$/.test(path);
+}
+
+export const locationDocument = (id) => `publication_locations/${safeId(id)}`;
+const validPoint = ({ exactLatitude, exactLongitude }) =>
+  Number.isFinite(exactLatitude) && exactLatitude >= 4.66 && exactLatitude <= 4.86 &&
+  Number.isFinite(exactLongitude) && exactLongitude >= -74.18 && exactLongitude <= -74.01;
+function sectorPoint(sector) {
+  const [approximateLatitude, approximateLongitude] = sectorPoints.get(sector);
+  return { approximateLatitude, approximateLongitude };
+}
+
+export async function publicationLocation(db, uid, { id, requestId }, now = Date.now()) {
+  const itemId = safeId(id);
+  return await db.atomic(async (tx) => {
+    const item = await tx.get(`wood_wastes/${itemId}`);
+    const owner = item?.authorId === uid;
+    let acceptedReceiver = false;
+    if (!owner && item?.status === "RESERVADO" && item.reservedBy === uid && requestId) {
+      const request = await tx.get(`withdrawal_requests/${safeId(requestId)}`);
+      if (request?.status === "ACEPTADA" && request.wasteId === itemId &&
+          request.authorId === item.authorId && request.requesterId === uid) {
+        const deadline = request.reservationExpiresAt ?? pickupDeadline(request.proposedDate);
+        const pendingReschedule = request.reschedule;
+        const lapsed = pendingReschedule?.state === "PENDIENTE" &&
+          pendingReschedule.requires === "REQUESTER" && pendingReschedule.expiresAt <= now;
+        acceptedReceiver = Number.isFinite(request.passValidatedAt) || (deadline > now && !lapsed);
+      }
+    }
+    requireThat(owner || acceptedReceiver, 403, "location_private", "El punto exacto se comparte solo durante un retiro aceptado.");
+    const point = item.schemaVersion === PRIVATE_LOCATION_SCHEMA
+      ? await tx.get(locationDocument(itemId))
+      : item;
+    requireThat(
+      point?.authorId === item.authorId && validPoint(point),
+      404,
+      "location_unavailable",
+      "Todavía no está disponible el punto de retiro.",
+    );
+    return { exactLatitude: point.exactLatitude, exactLongitude: point.exactLongitude };
+  });
+}
+
+// Only records already using the private photo flow can be migrated automatically.
+// Other legacy records stay hidden from the community until the author reviews them.
+export function separateLegacyLocation(item) {
+  if (item?.schemaVersion !== 3 || !sectorPoints.has(item.subaSector) ||
+      !item.locationConfirmed || !item.exactLocationConsent ||
+      !validPoint(item) || !item.authorId || !Number.isFinite(item.createdAt) ||
+      !ownedPhotoPath(item.imagePath, item.authorId, item.id)) return null;
+  const publicRecord = Object.fromEntries([
+    "id", "entryType", "title", "description", "wasteType", "category",
+    "materialState", "quantityValue", "quantityUnit", "quantityEstimated",
+    "subaSector", "locationConfirmed", "exactLocationConsent", "authorizedToOffer",
+    "speciesName", "suggestedUses", "isAiAssisted", "authorId", "authorName",
+    "imagePath", "status", "reservedBy", "reservedByName", "completedBy",
+    "completedAt", "createdAt", "updatedAt", "moderationReason", "moderatedBy",
+    "moderatedAt",
+  ].filter(field => Object.hasOwn(item, field)).map(field => [field, item[field]]));
+  return {
+    publicRecord: {
+      ...publicRecord, ...sectorPoint(item.subaSector), schemaVersion: PRIVATE_LOCATION_SCHEMA,
+      referenceAddress: "", authorPhone: "", imageUri: null,
+      revision: (item.revision ?? 0) + 1,
+    },
+    privateLocation: {
+      exactLatitude: item.exactLatitude, exactLongitude: item.exactLongitude,
+      authorId: item.authorId,
+    },
+  };
+}
 
 export function validateEntry(data, profile) {
   requireThat(
@@ -92,14 +178,11 @@ export function validateEntry(data, profile) {
     data.locationConfirmed === true && data.exactLocationConsent === true,
     400,
     "location",
-    "Confirma el punto y que será visible en el mapa.",
+    "Confirma el punto privado y cómo se comparte.",
   );
   // Bounds are an initial service area, not a claim about administrative boundaries.
   requireThat(
-    Number.isFinite(data.exactLatitude) &&
-      Number.isFinite(data.exactLongitude) && data.exactLatitude >= 4.66 &&
-      data.exactLatitude <= 4.86 && data.exactLongitude >= -74.18 &&
-      data.exactLongitude <= -74.01,
+    validPoint(data),
     400,
     "location",
     "El punto debe estar en el área de atención de Suba.",
@@ -123,8 +206,7 @@ export function validateEntry(data, profile) {
     quantityUnit: data.entryType === "OFERTA" ? data.quantityUnit : "hallazgo",
     quantityEstimated: true,
     subaSector: data.subaSector,
-    exactLatitude: data.exactLatitude,
-    exactLongitude: data.exactLongitude,
+    ...sectorPoint(data.subaSector),
     locationConfirmed: true,
     exactLocationConsent: true,
     authorizedToOffer: data.entryType === "OFERTA",
@@ -192,7 +274,7 @@ export function createDomain({ db, hash, passCode, now = Date.now }) {
           userRef = `photo_budget/${actor.uid}`;
         const global = await tx.get(globalRef), user = await tx.get(userRef);
         requireThat(
-          (global?.bytes || 0) + data.bytes <= 700 * 1024 * 1024 &&
+          (global?.bytes || 0) + data.bytes <= PHOTO_BUDGET_MAX_BYTES &&
             (user?.count || 0) < 100,
           429,
           "quota",
@@ -251,7 +333,7 @@ export function createDomain({ db, hash, passCode, now = Date.now }) {
           ? await tx.get(`photo_uploads/${await hash(imagePath)}`)
           : null;
         requireThat(
-          imagePath && image?.uid === actor.uid && image?.entryId === id &&
+          ownedPhotoPath(imagePath, actor.uid, id) && image?.uid === actor.uid && image?.entryId === id &&
             image?.state === "ready",
           400,
           "photo",
@@ -260,7 +342,7 @@ export function createDomain({ db, hash, passCode, now = Date.now }) {
         const item = {
           ...entry,
           id,
-          schemaVersion: 3,
+          schemaVersion: PRIVATE_LOCATION_SCHEMA,
           revision: (existing?.revision ?? 0) + 1,
           authorId: actor.uid,
           authorName: profile.name,
@@ -277,6 +359,14 @@ export function createDomain({ db, hash, passCode, now = Date.now }) {
           updatedAt: now(),
         };
         tx.set(ref, item);
+        tx.set(locationDocument(id), {
+          authorId: actor.uid,
+          exactLatitude: data.exactLatitude,
+          exactLongitude: data.exactLongitude,
+        });
+        if (operation === "publishEntry" && item.status === "DISPONIBLE") {
+          await enqueueMaterialNotice(tx, item, now());
+        }
         tx.set(`wood_wastes/${id}/events/${data.operationId}`, {
           actorId: actor.uid,
           action: existing ? "edit" : "publish",

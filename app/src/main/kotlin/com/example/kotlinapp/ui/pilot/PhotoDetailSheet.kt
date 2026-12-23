@@ -27,13 +27,24 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.kotlinapp.R
 import kotlin.math.abs
+
+@Composable
+internal fun rememberPrivatePhotoRequest(url: String?): ImageRequest? {
+    val context = LocalContext.current
+    return remember(context, url) {
+        url?.let { ImageRequest.Builder(context).data(it).diskCachePolicy(CachePolicy.DISABLED).build() }
+    }
+}
 
 /** Photo stays behind the information panel; only the handle region resizes it. */
 @Composable
@@ -52,6 +63,7 @@ internal fun PhotoDetailSheet(
     )
     val visibleFraction = if (dragging) fraction else settledFraction
     val density = LocalDensity.current
+    val photoRequest = rememberPrivatePhotoRequest(image)
     val notch: Shape = remember(density) {
         val corner = with(density) { 28.dp.toPx() }
         val dip = with(density) { 18.dp.toPx() }
@@ -75,8 +87,8 @@ internal fun PhotoDetailSheet(
             .safeDrawingPadding().imePadding()) {
             val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f)) {
-                if (image != null) AsyncImage(
-                    model = image, contentDescription = "Foto de $title",
+                if (photoRequest != null) AsyncImage(
+                    model = photoRequest, contentDescription = "Foto de $title",
                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 else Image(painterResource(R.drawable.welcome_discover),
                     contentDescription = "Ilustración de madera recuperable; publicación sin fotografía",

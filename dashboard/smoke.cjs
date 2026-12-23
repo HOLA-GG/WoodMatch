@@ -108,6 +108,13 @@ const server = spawn(process.execPath, [
       case "cases":
         data = { cases: [c] };
         break;
+      case "pilotStatus":
+        data = {
+          admission: { enforced: true, accepting: false, approved: 25, capacity: 100 },
+          maintenance: { ok: true, lastSuccessAt: Date.now(), expired: 1, noticesProcessed: 1, noticesDelivered: 1 },
+          photos: { reservedBytes: 1048576, limitBytes: 700 * 1048576 },
+        };
+        break;
       case "caseDetails":
         data = c;
         break;
@@ -152,6 +159,10 @@ const server = spawn(process.execPath, [
     path: path.join(__dirname, "../docs/dashboard-desktop.png"),
     fullPage: true,
   });
+  await page.getByRole("button", { name: "⚙ Operación", exact: true }).click();
+  await page.getByText("Aprobaciones en pausa", { exact: true }).waitFor();
+  await page.getByText("Participantes aprobados", { exact: true }).waitFor();
+  await page.getByText("Última ejecución correcta", { exact: true }).waitFor();
   await page.getByRole("button", { name: "◇ Incidentes", exact: true }).click();
   await page.getByLabel("Buscar registros").fill("sin coincidencia");
   await page.getByText("No hay registros para esta consulta.").waitFor();

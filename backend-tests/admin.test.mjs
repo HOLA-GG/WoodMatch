@@ -67,6 +67,18 @@ test("untrusted actor, missing reason and role-only identity cannot administer",
     adminOperation(dep, actor, "notifyUser", data("user", { reason: "" }))
   );
 });
+test("pilot status returns counts and health without the approved UID list", async () => {
+  const { rows, dep } = fixture();
+  rows.set("pilot_access/community", { mode: "enforced", accepting: false, approvedUids: ["private-user"] });
+  rows.set("maintenance/status", { ok: true, lastSuccessAt: 12000, expired: 2, material: { processed: 3, delivered: 2 } });
+  rows.set("photo_budget/global", { bytes: 1048576 });
+  const status = await adminOperation(dep, actor, "pilotStatus");
+  assert.deepEqual(status.admission, { enforced: true, accepting: false, approved: 1, capacity: 100 });
+  assert.equal(status.maintenance.lastSuccessAt, 12000);
+  assert.equal(status.photos.reservedBytes, 1048576);
+  assert.equal(JSON.stringify(status).includes("private-user"), false);
+  await assert.rejects(() => adminOperation(dep, { uid: "user" }, "pilotStatus"));
+});
 test("case response is audited, version checked, notifies once and records durable first response", async () => {
   const { rows, dep } = fixture(),
     d = data("case", {

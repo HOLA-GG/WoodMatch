@@ -39,6 +39,7 @@ import com.example.kotlinapp.ui.screens.OsmNativeMapView
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -144,7 +145,7 @@ fun PublicationWizard(
     var latitude by
         rememberSaveable(draftKey) {
             mutableDoubleStateOf(
-                saved.optDouble("latitude", existing?.exactLatitude ?: imported?.latitude ?: 4.745)
+                saved.optDouble("latitude", existing?.let { it.approximateLatitude ?: it.exactLatitude } ?: imported?.latitude ?: 4.745)
             )
         }
     var longitude by
@@ -152,13 +153,16 @@ fun PublicationWizard(
             mutableDoubleStateOf(
                 saved.optDouble(
                     "longitude",
-                    existing?.exactLongitude ?: imported?.longitude ?: -74.085,
+                    existing?.let { it.approximateLongitude ?: it.exactLongitude } ?: imported?.longitude ?: -74.085,
                 )
             )
         }
     var selectedPoint by
         rememberSaveable(draftKey) {
-            mutableStateOf(saved.optBoolean("selectedPoint", existing?.locationConfirmed == true))
+            mutableStateOf(saved.optBoolean(
+                "selectedPoint",
+                existing?.let { it.locationConfirmed && it.schemaVersion < PRIVATE_LOCATION_SCHEMA } == true,
+            ))
         }
     var consent by rememberSaveable(draftKey) { mutableStateOf(false) }
     var authorized by rememberSaveable(draftKey) { mutableStateOf(false) }
@@ -172,6 +176,21 @@ fun PublicationWizard(
     LaunchedEffect(existing?.imagePath) {
         if (existing != null)
             runCatching { WoodWasteRepository.photoUrl(existing) }.onSuccess { remotePhoto = it }
+    }
+    LaunchedEffect(existing?.id) {
+        if (existing == null || existing.schemaVersion < PRIVATE_LOCATION_SCHEMA || selectedPoint) return@LaunchedEffect
+        try {
+            val point = WoodWasteRepository.publicationLocation(existing.id)
+            if (!selectedPoint) {
+                latitude = point.latitude
+                longitude = point.longitude
+                selectedPoint = true
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            if (!selectedPoint) message = "No se recuperó el punto privado. Confirma un punto para continuar."
+        }
     }
     val sector =
         SubaSectors.ALL.minByOrNull {
@@ -317,7 +336,7 @@ fun PublicationWizard(
                 }
                 if (photo.isNotBlank() || remotePhoto != null)
                     AsyncImage(
-                        model = photo.ifBlank { remotePhoto.orEmpty() },
+                        model = rememberPrivatePhotoRequest(photo.ifBlank { remotePhoto.orEmpty() }),
                         contentDescription = "Fotografía de la publicación",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxWidth().height(200.dp).clip(MaterialTheme.shapes.large),
@@ -568,7 +587,10 @@ fun PublicationWizard(
                 }
                 CheckLine(
                     consent,
-                    "Confirmo el punto y acepto que su ubicación exacta y la foto sean visibles para la comunidad con cuenta.",
+                    if (kind == "OFERTA")
+                        "Confirmo el punto privado. La comunidad verá el sector y la foto mientras la oferta esté disponible. Solo quien tenga un retiro aceptado podrá ver el punto exacto."
+                    else
+                        "Confirmo el punto privado. La comunidad verá el sector y la foto. El punto exacto del hallazgo queda en mi cuenta.",
                 ) {
                     consent = it
                 }
@@ -623,7 +645,7 @@ fun PublicationWizard(
                         val item =
                             WoodWasteItem(
                                 id = id,
-                                schemaVersion = 3,
+                                schemaVersion = PRIVATE_LOCATION_SCHEMA,
                                 revision = existing?.revision ?: 0,
                                 entryType = kind,
                                 title = title.trim(),
