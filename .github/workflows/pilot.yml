@@ -18,8 +18,6 @@ on:
       - 'gradle.properties'
       - 'gradlew*'
       - '.github/workflows/pilot.yml'
-      - '!app/src/test/**'
-      - '!app/src/androidTest/**'
       - '!**/*.md'
   workflow_dispatch:
     inputs:
@@ -38,8 +36,44 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Decide whether to build an APK
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == 'workflow_dispatch' ]]; then
+            echo 'connected=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT" == 'push' ]]; then
+            if [[ "$BEFORE" == '0000000000000000000000000000000000000000' ]]; then
+              BEFORE=$(git hash-object -t tree -w /dev/null)
+            fi
+            status=0
+            git diff --quiet "$BEFORE" HEAD -- app/ gradle/ '*.gradle.kts' gradle.properties 'gradlew*' \
+              .github/workflows/pilot.yml ':!app/src/test*/**' ':!app/src/androidTest*/**' ':!*.md' || status=$?
+            case "$status" in
+              0) echo 'connected=false' >> "$GITHUB_OUTPUT" ;;
+              1) echo 'connected=true' >> "$GITHUB_OUTPUT" ;;
+              *) exit "$status" ;;
+            esac
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 13114758
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check Android changes
+        if: github.event_name != 'workflow_dispatch'
+        run: bash gradlew --max-workers=2 testDebugUnitTest lintDebug
       - name: Configure connected beta
-        if: github.event_name != 'pull_request'
+        if: steps.scope.outputs.connected == 'true'
         env:
           CLIENT_JSON: ${{ secrets.WOODMATCH_GOOGLE_SERVICES_JSON }}
           API_URL: ${{ vars.WOODMATCH_API_URL }}
@@ -71,29 +105,62 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
               output.write(f"WOODMATCH_API_URL={url}\n")
           PY
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: 13114758
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
-          log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Check Android changes
-        if: github.event_name == 'pull_request'
-        run: bash gradlew --max-workers=2 testDebugUnitTest lintDebug
       - name: Build connected beta
-        if: github.event_name != 'pull_request'
-        run: bash gradlew --max-workers=2 -PWOODMATCH_REQUIRE_CONNECTED=true assembleDebug
+        if: steps.scope.outputs.connected == 'true'
+        id: beta
+        env:
+          SIGNED_BETA: ${{ vars.WOODMATCH_BETA_SIGNED }}
+        run: |
+          version_code=$((1000 + GITHUB_RUN_NUMBER))
+          case "$SIGNED_BETA" in
+            true)
+              bash gradlew --max-workers=2 -PWOODMATCH_REQUIRE_CONNECTED=true -PWOODMATCH_VERSION_CODE="$version_code" assembleRelease
+              echo 'variant=signed' >> "$GITHUB_OUTPUT"
+              ;;
+            ''|false)
+              bash gradlew --max-workers=2 -PWOODMATCH_REQUIRE_CONNECTED=true -PWOODMATCH_VERSION_CODE="$version_code" assembleDebug
+              echo 'variant=debug' >> "$GITHUB_OUTPUT"
+              ;;
+            *) echo 'Set WOODMATCH_BETA_SIGNED to true or false.' >&2; exit 1 ;;
+          esac
       - name: Check release packaging
         if: github.event_name == 'workflow_dispatch' && inputs.validate_release
-        run: bash gradlew --max-workers=2 -PWOODMATCH_REQUIRE_CONNECTED=true assembleRelease bundleRelease lintRelease
+        run: |
+          version_code=$((1000 + GITHUB_RUN_NUMBER))
+          bash gradlew --max-workers=2 -PWOODMATCH_REQUIRE_CONNECTED=true -PWOODMATCH_VERSION_CODE="$version_code" assembleRelease bundleRelease lintRelease
+      - name: Sign connected beta with the pilot key
+        if: steps.beta.outputs.variant == 'signed'
+        env:
+          PILOT_KEYSTORE_B64: ${{ secrets.WOODMATCH_BETA_KEYSTORE_B64 }}
+          PILOT_STORE_PASSWORD: ${{ secrets.WOODMATCH_BETA_STORE_PASSWORD }}
+          PILOT_KEY_ALIAS: ${{ secrets.WOODMATCH_BETA_KEY_ALIAS }}
+          PILOT_KEY_PASSWORD: ${{ secrets.WOODMATCH_BETA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${PILOT_KEYSTORE_B64:?Configure WOODMATCH_BETA_KEYSTORE_B64}"
+          : "${PILOT_STORE_PASSWORD:?Configure WOODMATCH_BETA_STORE_PASSWORD}"
+          : "${PILOT_KEY_ALIAS:?Configure WOODMATCH_BETA_KEY_ALIAS}"
+          : "${PILOT_KEY_PASSWORD:?Configure WOODMATCH_BETA_KEY_PASSWORD}"
+          umask 077
+          keyfile=$(mktemp "$RUNNER_TEMP/woodmatch-beta.XXXXXX")
+          trap 'rm -f -- "$keyfile"' EXIT
+          printf '%s' "$PILOT_KEYSTORE_B64" | base64 --decode > "$keyfile"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$keyfile" --ks-key-alias "$PILOT_KEY_ALIAS" \
+            --ks-pass env:PILOT_STORE_PASSWORD --key-pass env:PILOT_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/woodmatch-beta.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$apksigner" verify "$RUNNER_TEMP/woodmatch-beta.apk"
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
+        if: steps.beta.outputs.variant == 'signed'
         with:
           name: woodmatch-beta-${{ github.sha }}
+          path: ${{ runner.temp }}/woodmatch-beta.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: steps.beta.outputs.variant == 'debug'
+        with:
+          name: woodmatch-beta-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

@@ -5,7 +5,7 @@
 // privacyAcceptedAt/updatedAt timestamps, deleting bool set by server.
 // Only name, phone and server updatedAt are client-editable.
 // Original owner-or-trusted-admin-claim profile reads are preserved.
-// wood_wastes: active schema 2/3 community reads, author/completedBy private reads.
+// wood_wastes: active schema 4 community reads, owner-only legacy reads.
 // withdrawal_requests/events: participants only. Business writes and every
 // unlisted collection (passes, quotas, tombstones, photo budgets) remain denied.
 rules_version = '2';
@@ -20,6 +20,19 @@ service cloud.firestore {
   }
   function owner(uid) { return signedIn() && request.auth.uid == uid; }
   function admin() { return signedIn() && request.auth.token.admin == true; }
+  function validPilotMembership(config) {
+   return config.mode == 'enforced'
+    && config.accepting is bool
+    && config.approvedUids is list
+    && config.approvedUids.size() <= 100
+    && config.approvedUids.toSet().size() == config.approvedUids.size()
+    && config.approvedUids.join(',').matches('^([A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128})*)?$')
+    && request.auth.uid in config.approvedUids;
+  }
+  function communityMember() {
+   let pilot = /databases/$(database)/documents/pilot_access/community;
+   return signedIn() && (!exists(pilot) || validPilotMembership(get(pilot).data));
+  }
   function optionalText(data, key, maxLength) {
    return !(key in data) || (data[key] is string && data[key].size() <= maxLength);
   }
@@ -58,31 +71,37 @@ service cloud.firestore {
    allow update: if owner(uid) && isValidUser(request.resource.data)
     && request.resource.data.uid == uid && request.resource.data.uid == resource.data.uid
     && request.resource.data.role == resource.data.role
-    && (!('phone' in resource.data) || 'phone' in request.resource.data)
     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone','updatedAt'])
     && request.resource.data.updatedAt == request.time;
    allow delete: if false;
   }
   match /wood_wastes/{id} {
-   allow read: if signedIn() && (
-    (resource.data.schemaVersion in [2,3] && resource.data.status in ['HALLAZGO','DISPONIBLE','RESERVADO'])
-    || resource.data.authorId == request.auth.uid || resource.data.completedBy == request.auth.uid);
+   allow read: if communityMember() && (resource.data.authorId == request.auth.uid
+    || (resource.data.schemaVersion == 4
+     && (resource.data.status in ['HALLAZGO','DISPONIBLE','RESERVADO']
+      || resource.data.completedBy == request.auth.uid)));
    // Business mutations are validated by Edge Functions and use trusted Admin REST.
    allow write: if false;
    match /events/{eventId} {
-    allow read: if owner(get(/databases/$(database)/documents/wood_wastes/$(id)).data.authorId);
+    allow read: if communityMember()
+     && request.auth.uid == get(/databases/$(database)/documents/wood_wastes/$(id)).data.authorId;
     allow write: if false;
    }
   }
   match /withdrawal_requests/{id} {
-   allow read: if owner(resource.data.authorId) || owner(resource.data.requesterId);
+   allow read: if communityMember()
+    && request.auth.uid in [resource.data.authorId, resource.data.requesterId];
    allow write: if false;
    match /events/{eventId} {
-    allow read: if owner(get(/databases/$(database)/documents/withdrawal_requests/$(id)).data.authorId)
-     || owner(get(/databases/$(database)/documents/withdrawal_requests/$(id)).data.requesterId);
+    allow read: if communityMember() && request.auth.uid in [
+     get(/databases/$(database)/documents/withdrawal_requests/$(id)).data.authorId,
+     get(/databases/$(database)/documents/withdrawal_requests/$(id)).data.requesterId
+    ];
     allow write: if false;
    }
   }
+  match /publication_locations/{id} { allow read, write: if false; }
+  match /pilot_access/{id} { allow read, write: if false; }
   match /{document=**} { allow read, write: if false; }
  }
 }

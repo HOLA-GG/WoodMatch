@@ -45,6 +45,7 @@ import com.example.kotlinapp.R
 import androidx.compose.material3.TextButton
 import com.example.kotlinapp.ui.components.PrivacyNotice
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +77,7 @@ fun LoginScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val sessionNotice by AuthRepository.sessionNotice.collectAsState()
 
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -93,6 +95,19 @@ fun LoginScreen(
                 onLoginSuccess()
             }.onFailure { error ->
                 errorMessage = error.message ?: "Error al iniciar sesión"
+            }
+        }
+    }
+
+    fun retrySession() {
+        if (isLoading) return
+        errorMessage = null
+        isLoading = true
+        coroutineScope.launch {
+            try {
+                if (AuthRepository.restoreSession()) onLoginSuccess()
+            } finally {
+                isLoading = false
             }
         }
     }
@@ -142,7 +157,8 @@ fun LoginScreen(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (errorMessage != null) {
+                    val accessMessage = errorMessage ?: sessionNotice?.message
+                    if (accessMessage != null) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -152,12 +168,18 @@ fun LoginScreen(
                                 containerColor = MaterialTheme.colorScheme.errorContainer
                             )
                         ) {
-                            Text(
-                                text = errorMessage ?: "",
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(Modifier.padding(12.dp)) {
+                                Text(
+                                    text = accessMessage,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                if (sessionNotice?.canRetry == true) {
+                                    TextButton(enabled = !isLoading, onClick = ::retrySession) {
+                                        Text("Volver a comprobar mi acceso")
+                                    }
+                                }
+                            }
                         }
                     }
 

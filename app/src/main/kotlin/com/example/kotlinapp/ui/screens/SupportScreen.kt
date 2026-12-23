@@ -17,37 +17,59 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.kotlinapp.data.network.PilotApi
 import com.example.kotlinapp.data.repository.WoodWasteRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SupportScreen(onBack: () -> Unit) {
+fun SupportScreen(
+    onBack: () -> Unit,
+    focusedCaseId: String? = null,
+    onList: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var type by rememberSaveable { mutableStateOf("FEEDBACK") }
     var subject by rememberSaveable { mutableStateOf("") }
     var detail by rememberSaveable { mutableStateOf("") }
     var rating by rememberSaveable { mutableIntStateOf(5) }
     var operationId by rememberSaveable { mutableStateOf(PilotApi.operationId()) }
-    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var rows by remember(focusedCaseId) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var message by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(true) }
     suspend fun load() {
-        val response = PilotApi.call("mySupportCases").getJSONArray("cases")
+        val request = focusedCaseId?.let { mapOf("id" to it) }.orEmpty()
+        val response = PilotApi.call("mySupportCases", request).getJSONArray("cases")
         rows = (0 until response.length()).map { response.getJSONObject(it) }
+            .filter { focusedCaseId == null || it.optString("id") == focusedCaseId }
+        if (focusedCaseId != null && rows.isEmpty()) message = "Este caso no está disponible para tu cuenta."
+    }
+    suspend fun reload() {
+        try {
+            message = null
+            load()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            rows = emptyList()
+            message = "No pudimos consultar el caso. Comprueba tu conexión y vuelve a intentar."
+        } finally {
+            busy = false
+        }
     }
     fun refresh() {
         if (busy) return
         busy = true
-        scope.launch { runCatching { load() }.onFailure { message = it.message }; busy = false }
+        scope.launch { reload() }
     }
-    LaunchedEffect(Unit) { busy = true; runCatching { load() }.onFailure { message = it.message }; busy = false }
+    LaunchedEffect(focusedCaseId) { busy = true; reload() }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
-            Text("Ayuda y participación", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text(if (focusedCaseId == null) "Ayuda y participación" else "Detalle del caso", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             IconButton(onClick = { refresh() }, enabled = !busy) { Icon(Icons.Default.Refresh, "Actualizar casos") }
         }
+        if (focusedCaseId == null) {
         Text("Tu experiencia mejora WoodMatch. Consulta aquí las respuestas y el avance de tus casos.")
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer))).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -78,10 +100,13 @@ fun SupportScreen(onBack: () -> Unit) {
                 }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Enviar caso") }
         }
+        }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-        Text("Mi seguimiento", style = MaterialTheme.typography.titleLarge)
-        if (rows.isEmpty() && !busy) Text("Aún no hay casos para mostrar.")
+        if (focusedCaseId == null) {
+            Text("Mi seguimiento", style = MaterialTheme.typography.titleLarge)
+            if (rows.isEmpty() && !busy && message == null) Text("Aún no hay casos para mostrar.")
+        }
         rows.forEach { row ->
             key(row.getString("id"), row.optLong("updatedAt")) {
                 SupportCaseCard(row, busy) { operation, data ->
@@ -95,6 +120,7 @@ fun SupportScreen(onBack: () -> Unit) {
                 }
             }
         }
+        if (focusedCaseId != null) TextButton(onClick = onList) { Text("Ver todos mis casos") }
         Spacer(Modifier.height(24.dp))
     }
 }

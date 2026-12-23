@@ -20,7 +20,10 @@ android {
         applicationId = "com.example.kotlinapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
+        val pilotVersion = providers.gradleProperty("WOODMATCH_VERSION_CODE").orNull
+        versionCode = if (pilotVersion == null) 8 else requireNotNull(pilotVersion.toIntOrNull()) {
+            "WoodMatch: define WOODMATCH_VERSION_CODE como entero."
+        }.also { require(it in 8..2_100_000_000) { "WoodMatch: versionCode fuera del rango del piloto." } }
         versionName = "2.3.0-pilot"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

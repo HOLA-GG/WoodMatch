@@ -54,6 +54,7 @@ fun ActivityRequestCard(request: WithdrawalRequest, item: WoodWasteItem?, owner:
     val proposal = request.reschedule
     val waiting = proposal?.get("state") == "PENDIENTE"
     val mustRespond = waiting && proposal?.get("requires") == (if (owner) "OWNER" else "REQUESTER")
+    val next = request.nextStep(owner)
     LaunchedEffect(item?.id, item?.imagePath) { image = item?.let { runCatching { WoodWasteRepository.photoUrl(it) }.getOrNull() } }
     val scheduleOperation = rememberSaveable(request.id, proposedDate, reason, proposalAction) { PilotApi.operationId() }
     fun updateSchedule(action: String? = null) {
@@ -77,6 +78,8 @@ fun ActivityRequestCard(request: WithdrawalRequest, item: WoodWasteItem?, owner:
         Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.colorScheme.secondaryContainer))).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(request.wasteTitle.ifBlank { item?.title ?: "Material compartido" }, style = MaterialTheme.typography.titleLarge)
             SuggestionChip(onClick = {}, label = { Text(request.typedStatus.displayName) }, icon = { Icon(if (request.isCompleted) Icons.Default.CheckCircle else Icons.Default.Schedule, null) })
+            Text(if (next.requiresAction) "Requiere tu acción" else "Qué sigue", style = MaterialTheme.typography.titleSmall)
+            Text(next.message, style = MaterialTheme.typography.bodyMedium)
             Text(if (owner) "Solicitud recibida · ${request.requesterName}" else "Solicitud enviada", style = MaterialTheme.typography.labelLarge)
             Text("Registro ${request.id.take(8)} · ${activityDate(request.createdAt)}", style = MaterialTheme.typography.bodySmall)
             Text("Fecha de recolección: ${request.proposedDate.ifBlank { "Por acordar" }}")
@@ -84,12 +87,14 @@ fun ActivityRequestCard(request: WithdrawalRequest, item: WoodWasteItem?, owner:
             if (owner && request.intendedUse.isNotBlank()) Text("Uso previsto: ${request.intendedUse}")
             if (request.message.isNotBlank()) Text(request.message)
             if (request.isPending) {
-                Text(if (owner) "Te corresponde aceptar o rechazar." else "Esperando respuesta del generador.", style = MaterialTheme.typography.titleSmall)
                 request.responseExpiresAt?.let { Text("Responder antes de ${activityDate(it)}", color = MaterialTheme.colorScheme.primary) }
                 if (owner) { Button(enabled = !busy, onClick = { transition("accept") }, modifier = Modifier.fillMaxWidth()) { Text("Aceptar solicitud") }; OutlinedButton(enabled = !busy, onClick = { transition("reject") }, modifier = Modifier.fillMaxWidth()) { Text("Rechazar") } }
             }
             if (request.isAccepted) {
-                request.reservationExpiresAt?.let { Text("Límite de la reserva: ${activityDate(it)}", style = MaterialTheme.typography.bodySmall) }
+                if (request.passValidatedAt == null) {
+                    request.reservationExpiresAt?.let { Text("Límite de la reserva: ${activityDate(it)}", style = MaterialTheme.typography.bodySmall) }
+                }
+                if (!owner) PickupLocationButton(request)
                 if (waiting) {
                     HorizontalDivider()
                     Text("Nueva fecha propuesta: ${proposal?.get("proposedDate")}", style = MaterialTheme.typography.titleMedium)

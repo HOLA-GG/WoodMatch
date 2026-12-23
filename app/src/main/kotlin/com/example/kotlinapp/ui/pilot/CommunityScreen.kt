@@ -47,9 +47,15 @@ fun PilotHome(
     val receiver = user?.typedRole == UserRole.RECEPTOR
     val mixed = user?.typedRole == UserRole.MIXTO
     val all by WoodWasteRepository.items.collectAsState()
-    val latest = all.filter { it.status in listOf("DISPONIBLE", "HALLAZGO") && !it.imagePath.isNullOrBlank() }.maxByOrNull { it.createdAt }
-    var heroImage by remember(latest?.id, latest?.imagePath) { mutableStateOf<String?>(null) }
-    LaunchedEffect(latest?.id, latest?.imagePath) { heroImage = latest?.let { runCatching { WoodWasteRepository.photoUrl(it) }.getOrNull() } }
+    val latest = all.filter {
+        it.status in listOf("DISPONIBLE", "HALLAZGO") && it.schemaVersion == PRIVATE_LOCATION_SCHEMA &&
+            !it.imagePath.isNullOrBlank() && showPhotoTo(it, user?.uid)
+    }.maxByOrNull { it.createdAt }
+    var heroImage by remember(latest?.id, latest?.imagePath, user?.uid) { mutableStateOf<String?>(null) }
+    LaunchedEffect(latest?.id, latest?.imagePath, user?.uid) {
+        heroImage = latest?.let { runCatching { WoodWasteRepository.photoUrl(it) }.getOrNull() }
+    }
+    val heroPhoto = rememberPrivatePhotoRequest(heroImage)
     val available = all.count { it.isAvailable }
     val found = all.count { it.entryType == "HALLAZGO" && it.status == "HALLAZGO" }
     val contributionBadgeSize = 62.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -157,7 +163,7 @@ fun PilotHome(
         item {
             Card(onClick = if (receiver || mixed) onCatalog else onEntities, shape = MaterialTheme.shapes.extraLarge) {
                 Box(Modifier.fillMaxWidth().height(180.dp).background(MaterialTheme.colorScheme.secondaryContainer)) {
-                    if ((receiver || mixed) && heroImage != null) AsyncImage(model = heroImage, contentDescription = latest?.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    if ((receiver || mixed) && heroPhoto != null) AsyncImage(model = heroPhoto, contentDescription = latest?.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     else Icon(if (receiver || mixed) Icons.Default.Forest else Icons.Default.Business, null, Modifier.align(Alignment.Center).size(88.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     Surface(Modifier.align(Alignment.BottomStart).padding(12.dp), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)) {
                         Column(Modifier.padding(12.dp)) {
@@ -269,12 +275,20 @@ fun CommunityScreen(
     onCreate: () -> Unit,
     onEdit: (WoodWasteItem) -> Unit,
     onEntities: () -> Unit = {},
+    openMap: Boolean = false,
+    onMapOpened: () -> Unit = {},
 ) {
     val all by WoodWasteRepository.items.collectAsState()
     val error by WoodWasteRepository.error.collectAsState()
     val cached by WoodWasteRepository.fromCache.collectAsState()
     val loading by WoodWasteRepository.loading.collectAsState()
     var showMap by rememberSaveable(mapFirst) { mutableStateOf(mapFirst) }
+    LaunchedEffect(openMap) {
+        if (openMap) {
+            showMap = true
+            onMapOpened()
+        }
+    }
     var filters by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("TODOS") }
@@ -283,7 +297,10 @@ fun CommunityScreen(
     var sector by rememberSaveable { mutableStateOf("TODOS") }
     var material by rememberSaveable { mutableStateOf("TODOS") }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val active = all.filter { it.status in listOf("HALLAZGO", "DISPONIBLE", "RESERVADO") }
+    val active = all.filter {
+        it.schemaVersion == PRIVATE_LOCATION_SCHEMA &&
+            it.status in listOf("HALLAZGO", "DISPONIBLE", "RESERVADO")
+    }
     val visible =
         active.filter {
             (query.isBlank() ||
@@ -404,10 +421,14 @@ fun CommunityScreen(
                 centerLng = -74.085,
                 zoomLevel = 13,
                 onWasteSelected = { selectedId = it.id },
+                onSectorSelected = { selectedSector ->
+                    sector = selectedSector
+                    showMap = false
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
             )
-            if (filters) Text(
-                "Verde: disponible · Naranja: hallazgo o reservado. Toca un punto para ver el estado.",
+            Text(
+                "El mapa muestra sectores aproximados. Toca un sector para ver sus publicaciones.",
                 style = MaterialTheme.typography.labelSmall,
             )
         } else
@@ -421,7 +442,8 @@ fun CommunityScreen(
                 if (visible.isEmpty() && !loading)
                     item {
                         Text("Aún no hay publicaciones con estos filtros.")
-                        TextButton(onClick = onCreate) { Text("Compartir un hallazgo o material") }
+                        if (AuthRepository.isAuthenticated)
+                            TextButton(onClick = onCreate) { Text("Compartir un hallazgo o material") }
                     }
                 items(visible, key = { it.id }) { item -> EntryCard(item) { selectedId = item.id } }
             }
@@ -451,9 +473,11 @@ fun CommunityScreen(
 
 @Composable
 fun EntryCard(item: WoodWasteItem, onClick: () -> Unit) {
-    var photo by remember(item.id, item.imagePath) { mutableStateOf<String?>(null) }
-    LaunchedEffect(item.id, item.imagePath) {
-        photo = runCatching { WoodWasteRepository.photoUrl(item) }.getOrNull()
+    val user by AuthRepository.currentUser.collectAsState()
+    val canShowPhoto = showPhotoTo(item, user?.uid)
+    var photo by remember(item.id, item.imagePath, user?.uid, canShowPhoto) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.id, item.imagePath, user?.uid, canShowPhoto) {
+        if (canShowPhoto) photo = runCatching { WoodWasteRepository.photoUrl(item) }.getOrNull()
     }
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
@@ -461,8 +485,10 @@ fun EntryCard(item: WoodWasteItem, onClick: () -> Unit) {
             contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Inventory2, null, Modifier.size(48.dp),
                 tint = MaterialTheme.colorScheme.onPrimaryContainer)
-            photo?.let { AsyncImage(model = it, contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            rememberPrivatePhotoRequest(photo)?.let { request ->
+                AsyncImage(model = request, contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
             Surface(Modifier.align(Alignment.TopStart).padding(12.dp), shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surface) {
                 Text(item.typedStatus.displayName, Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -483,6 +509,18 @@ fun EntryCard(item: WoodWasteItem, onClick: () -> Unit) {
     }
 }
 
+private fun showPhotoTo(item: WoodWasteItem, uid: String?): Boolean {
+    if (uid.isNullOrEmpty()) return false
+    if (item.authorId == uid) return true
+    if (item.schemaVersion != PRIVATE_LOCATION_SCHEMA) return false
+    return when (item.status) {
+        "DISPONIBLE", "HALLAZGO" -> true
+        "RESERVADO" -> item.reservedBy == uid
+        "APROVECHADO" -> item.completedBy == uid
+        else -> false
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EntryDetail(
@@ -492,9 +530,10 @@ private fun EntryDetail(
 ) {
     val user by AuthRepository.currentUser.collectAsState()
     val scope = rememberCoroutineScope()
-    var image by remember(item.id, item.imagePath) { mutableStateOf<String?>(null) }
-    var photoLoading by remember(item.id, item.imagePath) { mutableStateOf(false) }
-    var photoError by remember(item.id, item.imagePath) { mutableStateOf(false) }
+    val canShowPhoto = showPhotoTo(item, user?.uid)
+    var image by remember(item.id, item.imagePath, user?.uid, canShowPhoto) { mutableStateOf<String?>(null) }
+    var photoLoading by remember(item.id, item.imagePath, user?.uid, canShowPhoto) { mutableStateOf(false) }
+    var photoError by remember(item.id, item.imagePath, user?.uid, canShowPhoto) { mutableStateOf(false) }
     var photoRetry by remember(item.id, item.imagePath) { mutableIntStateOf(0) }
     var message by remember(item.id) { mutableStateOf<String?>(null) }
     var reporting by rememberSaveable(item.id) { mutableStateOf(false) }
@@ -508,7 +547,8 @@ private fun EntryDetail(
     var note by rememberSaveable(item.id) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val op = rememberSaveable(item.id, use, date, quantity, note) { PilotApi.operationId() }
-    LaunchedEffect(item.id, item.imagePath, photoRetry) {
+    LaunchedEffect(item.id, item.imagePath, user?.uid, canShowPhoto, photoRetry) {
+        if (!canShowPhoto) return@LaunchedEffect
         photoLoading = true
         photoError = false
         try {
@@ -537,6 +577,9 @@ private fun EntryDetail(
             if (photoError) {
                 Text("No se pudo cargar la fotografía.", color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { photoRetry++ }) { Text("Reintentar fotografía") }
+            }
+            if (!canShowPhoto && item.status == "RESERVADO") {
+                Text("Durante la reserva, la foto está disponible para las personas del retiro.")
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Card(Modifier.weight(1f), shape = MaterialTheme.shapes.extraLarge,

@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   canReadItem,
+  canReadPhoto,
   createDomain,
   PRIVACY_VERSION,
+  publicationLocation,
+  separateLegacyLocation,
   validateEntry,
 } from "../supabase/functions/woodmatch/domain.mjs";
 import { decode, encode } from "../supabase/functions/woodmatch/firestore.mjs";
@@ -100,6 +103,7 @@ async function fixture() {
     request,
     accept,
     pass,
+    time: () => clock,
     tick: (ms) => clock += ms,
   };
 }
@@ -152,6 +156,49 @@ test("offer requires server role, real selected point and exact-location consent
     );
   }
 });
+test("community coordinates depend on the sector, and exact pickup access follows acceptance", async () => {
+  const f = await fixture();
+  await f.publish();
+  const item = f.db.docs.get("wood_wastes/wood");
+  assert.equal(item.schemaVersion, 4);
+  assert.equal("exactLatitude" in item, false);
+  assert.equal("exactLongitude" in item, false);
+  const secondPoint = validateEntry({ ...f.entry, exactLatitude: 4.73, exactLongitude: -74.08 }, { role: "GENERADOR" });
+  assert.equal(item.approximateLatitude, secondPoint.approximateLatitude);
+  assert.equal(item.approximateLongitude, secondPoint.approximateLongitude);
+  const point = { exactLatitude: f.entry.exactLatitude, exactLongitude: f.entry.exactLongitude };
+  assert.deepEqual(await publicationLocation(f.db, "owner", { id: "wood" }, f.time()), point);
+  assert.equal(canReadPhoto(item, "other"), true);
+
+  await f.request();
+  const target = { id: "wood", requestId: "request" };
+  await assert.rejects(publicationLocation(f.db, "receiver", target, f.time()), { code: "location_private" });
+  await f.accept();
+  assert.deepEqual(await publicationLocation(f.db, "receiver", target, f.time()), point);
+  assert.equal(canReadPhoto(f.db.docs.get("wood_wastes/wood"), "receiver"), true);
+  assert.equal(canReadPhoto(f.db.docs.get("wood_wastes/wood"), "other"), false);
+  f.tick(30 * 86400000);
+  await assert.rejects(publicationLocation(f.db, "receiver", target, f.time()), { code: "location_private" });
+});
+
+test("migration strips precise and unknown legacy metadata and leaves unverified rows for review", async () => {
+  const f = await fixture();
+  const legacy = {
+    ...f.entry, schemaVersion: 3, authorId: "owner", createdAt: f.time(),
+    referenceAddress: "Dirección de prueba", authorPhone: "Teléfono de prueba",
+    imageUri: "https://fixture.invalid/legacy.jpg", unknownPrivateField: true,
+  };
+  const split = separateLegacyLocation(legacy);
+  assert.equal(split.publicRecord.schemaVersion, 4);
+  assert.equal("exactLatitude" in split.publicRecord, false);
+  assert.equal("unknownPrivateField" in split.publicRecord, false);
+  assert.equal(split.publicRecord.referenceAddress, "");
+  assert.equal(split.publicRecord.imageUri, null);
+  assert.equal(split.privateLocation.exactLongitude, f.entry.exactLongitude);
+  assert.equal(canReadItem(legacy, "other"), false);
+  assert.equal(separateLegacyLocation({ ...legacy, imagePath: null }), null);
+  assert.equal(separateLegacyLocation({ ...legacy, schemaVersion: 2 }), null);
+});
 test("50 concurrent publication retries produce one revision and one event", async () => {
   const f = await fixture();
   const payload = { ...f.entry, operationId: "burst_publish" };
@@ -159,6 +206,7 @@ test("50 concurrent publication retries produce one revision and one event", asy
     f.call("owner", "publishEntry", payload)));
   assert.ok(results.every(row => row.id === "wood"));
   assert.equal(f.db.docs.get("wood_wastes/wood").revision, 1);
+  assert.equal(f.db.docs.get("material_notice_queue/wood").state, "PENDING");
   assert.equal([...f.db.docs.keys()].filter(key =>
     key.startsWith("wood_wastes/wood/events/")).length, 1);
 });
@@ -501,6 +549,8 @@ test("erasure is resumable, anonymizes receipts and removes nested events and ph
     ["users/removed", { name: "Persona", role: "MIXTO" }],
     ["wood_wastes/own", { id: "own", authorId: "removed" }],
     ["wood_wastes/own/events/e", { actorId: "removed" }],
+    ["publication_locations/own", { authorId: "removed", exactLatitude: 4.745 }],
+    ["material_notice_queue/own", { publicationId: "own" }],
     ["wood_wastes/other", {
       id: "other",
       authorId: "other",
@@ -564,6 +614,8 @@ test("erasure is resumable, anonymizes receipts and removes nested events and ph
   await eraseAccount(args);
   assert.equal(docs.has("users/removed"), false);
   assert.equal(docs.has("wood_wastes/own/events/e"), false);
+  assert.equal(docs.has("publication_locations/own"), false);
+  assert.equal(docs.has("material_notice_queue/own"), false);
   assert.equal(docs.get("withdrawal_requests/r").requesterId, "deleted");
   assert.equal(docs.get("withdrawal_requests/r").receipt.requesterName, "");
   assert.equal(docs.get("withdrawal_requests/r/events/e").actorId, "deleted");

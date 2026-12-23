@@ -16,3 +16,5 @@ El piloto utiliza Firebase **Spark** para cuentas y datos, Supabase **Free** par
 La configuración y los secretos del entorno anterior no vienen con el código. Un APK sin configuración permite explorar especies y muestra claramente las funciones comunitarias pendientes de conexión.
 
 Consulta [Configuración, pruebas y operación del piloto](docs/PILOTO.md), [Validación de esta entrega](docs/VALIDACION_PILOTO.md) y [notas de la prerelease](docs/PILOT_RELEASE_NOTES.md).
+
+La [auditoría del piloto de 100 personas](docs/AUDITORIA_PILOTO_100.md) recoge los cambios de admisión y privacidad, la evidencia de pruebas y el orden para ponerlos en servicio.

@@ -36,6 +36,12 @@ export async function supportCall(db, actor, operation, data) {
   }
   if (operation === 'mySupportCases' || operation === 'adminSupportCases') {
     requireThat(operation !== 'adminSupportCases' || supportOperator(actor), 403, 'support', 'Acceso exclusivo de soporte.');
+    if (operation === 'mySupportCases' && data?.id != null) {
+      const row = await db.get('support_cases/' + safeId(data.id));
+      if (row?.reporterId !== actor.uid) return { cases: [] };
+      const { _path, ...details } = row;
+      return { cases: [details] };
+    }
     const rows = operation === 'mySupportCases' ? await db.list('support_cases','reporterId',actor.uid) : await db.list('support_cases');
     return { cases: rows.map(({ _path, ...row }) => row).sort((a,b) => b.updatedAt - a.updatedAt) };
   }

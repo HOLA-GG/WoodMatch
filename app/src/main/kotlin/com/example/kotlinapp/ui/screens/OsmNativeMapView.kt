@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.kotlinapp.BuildConfig
 import com.example.kotlinapp.R
+import com.example.kotlinapp.data.model.SubaSectors
 import com.example.kotlinapp.data.model.WoodWasteItem
 import java.io.File
 import org.osmdroid.config.Configuration
@@ -48,6 +49,7 @@ fun OsmNativeMapView(
     onWasteSelected: (WoodWasteItem) -> Unit,
     modifier: Modifier = Modifier,
     onPointSelected: ((Double, Double) -> Unit)? = null,
+    onSectorSelected: ((String) -> Unit)? = null,
 ) {
     if (androidx.compose.ui.platform.LocalInspectionMode.current) {
         Surface(modifier = modifier, color = MaterialTheme.colorScheme.secondaryContainer,
@@ -68,6 +70,7 @@ fun OsmNativeMapView(
     var map by remember { mutableStateOf<MapView?>(null) }
     val pointClick by rememberUpdatedState(onPointSelected)
     val itemClick by rememberUpdatedState(onWasteSelected)
+    val sectorClick by rememberUpdatedState(onSectorSelected)
     DisposableEffect(lifecycle, map) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -172,12 +175,24 @@ fun OsmNativeMapView(
                             }
                         )
                     )
-                wasteItems.forEach { item ->
+                val markerGroups = if (pointClick == null && sectorClick != null)
+                    wasteItems.groupBy { it.subaSector }.values
+                else wasteItems.map { listOf(it) }
+                markerGroups.forEach { entries ->
+                    val item = entries.first()
+                    val reference = SubaSectors.findByName(item.subaSector)
+                    val pin = if (pointClick != null) GeoPoint(item.exactLatitude, item.exactLongitude)
+                    else GeoPoint(
+                        item.approximateLatitude ?: reference?.referenceLatitude ?: centerLat,
+                        item.approximateLongitude ?: reference?.referenceLongitude ?: centerLng,
+                    )
                     val marker =
                         Marker(view).apply {
-                            position = GeoPoint(item.exactLatitude, item.exactLongitude)
-                            title = item.title
-                            snippet = "${item.subaSector} · ${item.typedStatus.displayName}"
+                            position = pin
+                            title = if (entries.size == 1) item.title else item.subaSector
+                            snippet = if (entries.size == 1)
+                                "${item.subaSector} · ${item.typedStatus.displayName}"
+                            else "${entries.size} publicaciones"
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                             icon =
                                 androidx.core.content.ContextCompat.getDrawable(
@@ -191,7 +206,8 @@ fun OsmNativeMapView(
                                     )
                                     ?.mutate()
                             setOnMarkerClickListener { _, _ ->
-                                itemClick(item)
+                                if (entries.size > 1) sectorClick?.invoke(item.subaSector)
+                                else itemClick(item)
                                 true
                             }
                         }
