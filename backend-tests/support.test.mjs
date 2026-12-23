@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { supportCall, supportOperator } from '../supabase/functions/woodmatch/support.mjs';
-import { registerDevice, notifyMaterial, enqueueMaterialNotice } from '../supabase/functions/woodmatch/notifications.mjs';
-import { deliverNotices, runMaintenance } from '../supabase/functions/woodmatch/maintenance.mjs';
-import { createMaintenanceHandler } from '../supabase/functions/woodmatch/maintenance-handler.mjs';
+import { registerDevice, notifyMaterial } from '../supabase/functions/woodmatch/notifications.mjs';
+import { deliverNotices } from '../supabase/functions/woodmatch/maintenance.mjs';
 
 const admin={uid:'operator-fixture',email:'operator@example.invalid',webAdmin:true};
 const user={uid:'receiver',email:'receiver@example.org'};
@@ -33,16 +32,6 @@ test('reports are idempotent, private and tracked through resolution',async()=>{
   const row=rows.get('support_cases/report');
   await supportCall(db,admin,'updateSupportCase',{id:'report',status:'RESUELTO',priority:'ALTA',response:'Revisamos el contenido',expectedUpdatedAt:row.updatedAt});
   assert.equal(rows.get('support_cases/report').status,'RESUELTO');
-});
-test('a support notice opens only a case owned by the addressed participant', async () => {
-  const { db, rows } = fixture();
-  rows.set('support_cases/owned', { id: 'owned', reporterId: user.uid, subject: 'Fotos', _path: 'internal' });
-  rows.set('support_cases/other', { id: 'other', reporterId: 'someone-else', subject: 'Retiro' });
-
-  const { cases } = await supportCall(db, user, 'mySupportCases', { id: 'owned' });
-  assert.deepEqual(cases, [{ id: 'owned', reporterId: user.uid, subject: 'Fotos' }]);
-  assert.deepEqual(await supportCall(db, user, 'mySupportCases', { id: 'other' }), { cases: [] });
-  assert.deepEqual(await supportCall(db, user, 'mySupportCases', { id: 'deleted' }), { cases: [] });
 });
 test('moderation requires linked report; blocks reserved entries; restores original state with audit',async()=>{
   const {db,rows}=fixture();
@@ -118,45 +107,6 @@ test('maintenance preserves a concurrent read marker when it marks a notice deli
   assert.equal(notice.deliveryState,'SENT');
   assert.equal(notice.readAt,1001);
   assert.equal(notice.readBy,'receiver');
-});
-
-test('maintenance requires a dedicated scheduler key before it invokes the job', async () => {
-  const key = 'test-scheduler-key-that-is-not-used-outside-tests';
-  let runs = 0;
-  const run = async () => { runs++; return { ok: true }; };
-  const handler = createMaintenanceHandler({ secret: key, run });
-  const request = headers => new Request('https://test.invalid', { method: 'POST', headers });
-  assert.equal((await createMaintenanceHandler({ secret: '', run })(request({}))).status, 503);
-  assert.equal((await handler(request({}))).status, 401);
-  assert.equal((await handler(request({ 'x-woodmatch-maintenance-key': key }))).status, 200);
-  assert.equal(runs, 1);
-});
-
-test('scheduled material notice survives transient failure and does not repeat delivered devices', async () => {
-  const { db, rows } = fixture();
-  const hash = async value => value;
-  const publication = { id: 'entry', status: 'DISPONIBLE', authorId: 'owner' };
-  rows.set('wood_wastes/entry', publication);
-  for (const token of ['receiver-test-device-001', 'receiver-test-device-002']) {
-    await registerDevice(db, hash, user, {}, { token, enabled: true });
-  }
-  await db.atomic(tx => enqueueMaterialNotice(tx, publication, 1000));
-  const received = [];
-  const send = async (token, notice) => {
-    assert.equal(notice.uid, user.uid);
-    assert.equal(notice.publicationId, 'entry');
-    if (token.endsWith('002') && received.length === 1) {
-      received.push('temporary failure');
-      throw Error('Temporary outage');
-    }
-    received.push(token);
-  };
-  await runMaintenance(db, hash, send, 1000);
-  assert.equal(rows.get('material_notice_queue/entry').state, 'PENDING');
-  await runMaintenance(db, hash, send, 2000);
-  assert.deepEqual(received, ['receiver-test-device-001', 'temporary failure', 'receiver-test-device-002']);
-  assert.equal(rows.get('material_notice_queue/entry').state, 'SENT');
-  assert.equal(rows.get('maintenance/status').material.delivered, 1);
 });
 
 test('incident lifecycle creates, prioritizes, responds, closes and reopens only for owner with reason',async()=>{

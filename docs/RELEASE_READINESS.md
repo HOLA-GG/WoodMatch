@@ -1,7 +1,5 @@
 # Estado de despliegue de WoodMatch
 
-> Evaluación histórica del prototipo de reportes locales. Para la base vigente y los criterios de salida del piloto, consulta la [auditoría de WoodMatch](AUDITORIA_PILOTO_100.md).
-
 ## Veredicto
 
 WoodMatch está listo para pruebas internas en un teléfono, pero **no para lanzar a usuarios reales ni para coordinar retiros/verificaciones entre personas**. El flujo de reporte funciona de forma local: la foto y el registro permanecen privados en el equipo donde se crearon.

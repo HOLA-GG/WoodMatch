@@ -1,10 +1,7 @@
 // Resumable erasure used by the API and the operator's recovery command.
-import { releasePilotAdmission } from "./admission.mjs";
-
 export async function eraseAccount({ uid, db, identity, deletePhotos }) {
   await db.set(`account_tombstones/${uid}`, { createdAt: Date.now() });
   await identity("update", { localId: uid, disableUser: true });
-  await releasePilotAdmission(db, uid);
   const profile = await db.get(`users/${uid}`);
   if (profile) await db.set(`users/${uid}`, { ...profile, deleting: true });
   async function drain(collection, field, handle) {
@@ -55,8 +52,6 @@ export async function eraseAccount({ uid, db, identity, deletePhotos }) {
     for (const event of await db.list(`${row._path}/events`)) {
       await db.remove(event._path);
     }
-    await db.remove(`publication_locations/${row.id}`);
-    await db.remove(`material_notice_queue/${row.id}`);
     await db.remove(row._path);
   });
   await drain("photo_uploads", "uid", async (row) => {

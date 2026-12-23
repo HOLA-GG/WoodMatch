@@ -1,7 +1,5 @@
 # WoodMatch 1.1: operación, seguridad y publicación
 
-> Documento histórico de la versión 1.1. El APK piloto vigente usa Supabase Edge y Storage privado para la comunidad. Android solicita ubicación en el selector del mapa cuando la persona elige usar su ubicación y también permite elegir el punto manualmente. Las instrucciones de Functions, Storage y permisos de abajo describen aquella versión. Consulta la [auditoría y guía de puesta en servicio](AUDITORIA_PILOTO_100.md) para el flujo vigente.
-
 Esta entrega prepara código y artefactos de prueba. No representa un despliegue Firebase, publicación en Play ni certificación de seguridad o cumplimiento legal. El contacto `Cookietech@woodmatch.org` es un ejemplo solicitado por el equipo: no se ha verificado que exista ni que sea atendido. Mientras el aviso conserve ese contacto y la indicación de prototipo, usar exclusivamente datos ficticios.
 
 ## Cambios incluidos

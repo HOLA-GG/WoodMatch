@@ -1,7 +1,5 @@
 package com.example.kotlinapp.data.model
 
-const val PRIVATE_LOCATION_SCHEMA = 4
-
 enum class WasteStatus(val displayName: String) {
     HALLAZGO("Hallazgo"),
     DISPONIBLE("Disponible"),
@@ -39,8 +37,6 @@ data class WoodWasteItem(
     val subaSector: String = "Suba Centro",
     val exactLatitude: Double = 4.7472,
     val exactLongitude: Double = -74.0841,
-    val approximateLatitude: Double? = null,
-    val approximateLongitude: Double? = null,
     val referenceAddress: String = "",
     // Especie y botánica (Pl@ntNet)
     val speciesName: String = "Especie no identificada",
@@ -89,5 +85,3 @@ data class WoodWasteItem(
         get() = "${if (quantityValue % 1.0 == 0.0) quantityValue.toInt().toString() else quantityValue.toString()} $quantityUnit" +
                 if (quantityEstimated) " (Aprox.)" else ""
 }
-
-data class PickupPoint(val latitude: Double, val longitude: Double)

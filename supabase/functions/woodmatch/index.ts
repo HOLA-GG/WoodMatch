@@ -5,22 +5,18 @@ import {
   SignJWT,
 } from "npm:jose@5.9.6";
 import {
-  canReadPhoto,
+  canReadItem,
   createDomain,
   Fault,
-  locationDocument,
-  ownedPhotoPath,
   participant,
-  PRIVATE_LOCATION_SCHEMA,
-  publicationLocation,
   requireThat,
   safeId,
 } from "./domain.mjs";
-import { requirePilotAdmission } from "./admission.mjs";
 import { Firestore } from "./firestore.mjs";
 import { eraseAccount } from "./cleanup.mjs";
 import { supportCall, supportOperator } from "./support.mjs";
-import { registerDevice } from "./notifications.mjs";
+import { registerDevice, notifyMaterial } from "./notifications.mjs";
+import { deliverNotices } from "./maintenance.mjs";
 
 type Tx = {
   get: (path: string) => Promise<any>;
@@ -291,11 +287,7 @@ async function handle(
     "Tu cuenta no está disponible.",
   );
   if (supportOperator(actor)) requireThat(["supportAccess","createSupportCase","mySupportCases","adminSupportCases","updateSupportCase","reopenSupportCase","moderateEntry","supportPublication","registerNotificationDevice","myNotifications","markNotificationRead","exportAccount"].includes(operation),403,"support","Esta cuenta está dedicada a soporte y moderación.");
-  if (operation !== "exportAccount" && operation !== "deleteAccount") {
-    await requirePilotAdmission(db, actor.uid);
-  }
-  if (operation === "clientAccess") return { community: true, locationPrivacyVersion: PRIVATE_LOCATION_SCHEMA };
-  if (operation === "publicationLocation") return publicationLocation(db, actor.uid, data);
+  if (operation === "clientAccess") return { community: true };
   if (operation === "myNotifications") return { notifications: (await db.list("notifications","uid",actor.uid)).map(({_path,...row}: any)=>row).sort((a: any,b: any)=>b.createdAt-a.createdAt) };
   if (operation === "markNotificationRead") {
     const id=safeId(data.id);
@@ -307,7 +299,7 @@ async function handle(
     const item = await db.get(`wood_wastes/${safeId(data.id)}`);
     requireThat(item,404,"missing","La publicación no existe.");
     let url = null;
-    if (ownedPhotoPath(item.imagePath, item.authorId, item.id)) {
+    if (item.imagePath) {
       const signed = await storage(`object/sign/${bucket}/${item.imagePath}`, "POST", JSON.stringify({expiresIn:300}));
       url = signed.signedURL ? `${env("SUPABASE_URL")}/storage/v1${signed.signedURL}` : null;
     }
@@ -383,7 +375,7 @@ async function handle(
   if (operation === "photoUrl") {
     const item = await db.get(`wood_wastes/${safeId(data.id)}`);
     requireThat(
-      canReadPhoto(item, actor.uid) && ownedPhotoPath(item.imagePath, item.authorId, item.id),
+      canReadItem(item, actor.uid) && item.imagePath,
       403,
       "photo",
       "Fotografía no disponible.",
@@ -391,7 +383,7 @@ async function handle(
     const result = await storage(
       `object/sign/${bucket}/${item.imagePath}`,
       "POST",
-      JSON.stringify({ expiresIn: 300 }),
+      JSON.stringify({ expiresIn: 600 }),
     );
     return { url: `${env("SUPABASE_URL")}/storage/v1${result.signedURL}` };
   }
@@ -611,16 +603,9 @@ async function handle(
         ? { intendedUse: r.intendedUse, message: r.message }
         : {}),
     }));
-    const ownedPublications = await Promise.all(publications.map(async ({ _path, ...row }: any) => {
-      if (row.schemaVersion !== PRIVATE_LOCATION_SCHEMA) return row;
-      const point = await db.get(locationDocument(row.id));
-      return point?.authorId === actor.uid
-        ? { ...row, exactLatitude: point.exactLatitude, exactLongitude: point.exactLongitude }
-        : row;
-    }));
     return {
       profile,
-      publications: ownedPublications,
+      publications: publications.map(({ _path, ...r }: any) => r),
       requests,
     };
   }
@@ -648,7 +633,18 @@ async function handle(
   if (["supportAccess", "createSupportCase", "mySupportCases", "adminSupportCases", "updateSupportCase", "reopenSupportCase", "moderateEntry"].includes(operation)) {
     return supportCall(db, actor, operation, data);
   }
-  return domain.call(actor, operation, data);
+  const result = await domain.call(actor, operation, data);
+  if (operation === "publishEntry") {
+    const publication = await db.get(`wood_wastes/${safeId(data.id)}`);
+    await notifyMaterial(db, hash, async (token: string, note: any) => {
+      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
+        method: "POST", headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json" },
+        body: JSON.stringify({message:{token,data:{title:note.title,body:note.body,publicationId:note.publicationId},android:{priority:"high"}}}),
+      });
+      if (!response.ok) throw new Error("Notification delivery pending");
+    }, publication).catch(() => console.log(JSON.stringify({operation:"notificationDelivery",state:"pending"})));
+  }
+  return result;
 }
 Deno.serve(async (request) => {
   const correlationId = crypto.randomUUID(), start = Date.now();
@@ -723,7 +719,6 @@ Deno.serve(async (request) => {
       "registerNotificationDevice",
       "supportPublication",
       "photoUrl",
-      "publicationLocation",
       "botanicalAdvice",
       "reportAdvice",
       "analyzeEvidence",
@@ -763,7 +758,16 @@ Deno.serve(async (request) => {
       operation,
       parsed.data || {},
     );
-    return Response.json({ data, correlationId }, { headers: { "Cache-Control": "no-store" } });
+    if (["createWithdrawal","transitionWithdrawal","proposeReschedule","respondReschedule","updateSupportCase","reopenSupportCase"].includes(operation)) {
+      const delivery = deliverNotices(db,hash,async(token:string,note:any)=>{
+        const response=await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`,{method:"POST",headers:{Authorization:`Bearer ${await accessToken()}`,"Content-Type":"application/json"},
+          body:JSON.stringify({message:{token,data:{title:note.title,body:note.body,requestId:note.requestId||"",caseId:note.caseId||"",notificationId:note.id,recipientId:note.uid},android:{priority:"high"}}})});
+        if(!response.ok) throw new Error("Notification delivery pending");
+      }).catch(()=>console.log(JSON.stringify({operation:"notificationDelivery",state:"pending"})));
+      const runtime=(globalThis as any).EdgeRuntime;
+      if(runtime?.waitUntil) runtime.waitUntil(delivery); else await delivery;
+    }
+    return Response.json({ data, correlationId });
   } catch (error) {
     if (error instanceof ProviderFault) providerFailure = error;
     status = error instanceof Fault ? error.status : 503;

@@ -14,7 +14,6 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -23,20 +22,15 @@ import {
 } from "firebase/firestore";
 import { Firestore } from "../supabase/functions/woodmatch/firestore.mjs";
 import { createDomain } from "../supabase/functions/woodmatch/domain.mjs";
-import { managePilotAdmission, PILOT_ADMISSION_PATH } from "../supabase/functions/woodmatch/admission.mjs";
 import { createHash } from "node:crypto";
 let env;
 const project = "demo-woodmatch-pilot";
-const config = JSON.parse(await readFile(new URL("../firebase.json", import.meta.url), "utf8"));
-const host = process.env.FIRESTORE_EMULATOR_HOST || `127.0.0.1:${config.emulators.firestore.port}`;
-const emulator = new URL(`http://${host}`);
-assert.equal(emulator.hostname, "127.0.0.1", "This suite requires a local Firestore emulator");
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: project,
     firestore: {
-      host: emulator.hostname,
-      port: Number(emulator.port),
+      host: "127.0.0.1",
+      port: 8085,
       rules: await readFile(
         new URL("../firestore.rules", import.meta.url),
         "utf8",
@@ -52,22 +46,19 @@ before(async () => {
       ]]
     ) await setDoc(doc(db, "users", uid), { uid, name: uid, role });
     await setDoc(doc(db, "wood_wastes", "active"), {
-      schemaVersion: 4,
+      schemaVersion: 3,
       status: "DISPONIBLE",
       authorId: "author",
       completedBy: null,
-      createdAt: 1000,
     });
     await setDoc(doc(db, "wood_wastes", "legacy"), {
       schemaVersion: 2,
       status: "DISPONIBLE",
       authorId: "author",
-      completedBy: "receiver",
-      exactLatitude: 4.74,
-      exactLongitude: -74.09,
+      completedBy: null,
     });
     await setDoc(doc(db, "wood_wastes", "closed"), {
-      schemaVersion: 4,
+      schemaVersion: 3,
       status: "APROVECHADO",
       authorId: "author",
       completedBy: "receiver",
@@ -107,27 +98,13 @@ test("community reads require a real account and support the actual Android quer
     getDocs(
       query(
         collection(user("stranger"), "wood_wastes"),
-        where("schemaVersion", "==", 4),
+        where("schemaVersion", "in", [2, 3]),
         where("status", "in", ["HALLAZGO", "DISPONIBLE", "RESERVADO"]),
-        orderBy("createdAt", "desc"),
         limit(100),
       ),
     ),
   );
-  assert.equal(rows.size, 1);
-});
-test("legacy exact coordinates and private location documents are not exposed to community accounts", async () => {
-  await env.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), "publication_locations", "active"), {
-      latitude: 4.74, longitude: -74.09,
-    });
-  });
-  await assertSucceeds(getDoc(doc(user("author"), "wood_wastes", "legacy")));
-  await assertFails(getDoc(doc(user("receiver"), "wood_wastes", "legacy")));
-  await assertFails(getDoc(doc(user("stranger"), "wood_wastes", "legacy")));
-  for (const uid of ["author", "receiver", "stranger"]) {
-    await assertFails(getDoc(doc(user(uid), "publication_locations", "active")));
-  }
+  assert.equal(rows.size, 2);
 });
 test("completed items and receipts are private to the two participants", async () => {
   for (const uid of ["author", "receiver"]) {
@@ -258,11 +235,10 @@ test("resulting profile schema is validated on updates and required fields canno
     { phone: "" }, { phone: "not-a-phone" }, { phone: 573001234567 },
     { phone: "x".repeat(10000) },
     { name: deleteField() }, { uid: deleteField() }, { role: deleteField() },
+    { phone: deleteField() },
   ]) {
     await assertFails(updateDoc(ref, { ...fields, updatedAt: serverTimestamp() }));
   }
-  await assertSucceeds(updateDoc(ref, { phone: deleteField(), updatedAt: serverTimestamp() }));
-  assert.equal((await getDoc(ref)).data().phone, undefined);
   // A server-seeded profile with malformed optional data cannot bypass validation on update.
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "users", "malformed_legacy"), {
@@ -307,7 +283,7 @@ test("REST adapter and domain retry concurrent transactions against Firestore", 
   const db = new Firestore(
     project,
     async () => "owner",
-    `${emulator.origin}/v1`,
+    "http://127.0.0.1:8085/v1",
   );
   const hash = async (s) => createHash("sha256").update(s).digest("hex");
   const domain = createDomain({ db, hash, passCode: async () => "12345678" });
@@ -355,52 +331,4 @@ test("REST adapter and domain retry concurrent transactions against Firestore", 
     ),
   );
   assert.equal((await db.get("wood_wastes/concurrent")).status, "RESERVADO");
-});
-
-test("pilot admission blocks pending and removed accounts while preserving a paused cohort", async () => {
-  const db = new Firestore(project, async () => "owner", `${emulator.origin}/v1`);
-  try {
-    await managePilotAdmission(db, { action: "enable", uids: ["author"] });
-    const pending = user("pending-pilot");
-    await assertSucceeds(setDoc(doc(pending, "users", "pending-pilot"), registration("pending-pilot")));
-    await assertSucceeds(getDoc(doc(pending, "users", "pending-pilot")));
-    await assertFails(getDoc(doc(pending, "wood_wastes", "active")));
-    await assertFails(getDoc(doc(user("receiver"), "withdrawal_requests", "receipt")));
-    const config = doc(user("author"), PILOT_ADMISSION_PATH);
-    await assertFails(getDoc(config));
-    await assertFails(setDoc(config, { mode: "enforced", accepting: true, approvedUids: ["author", "receiver"] }));
-    await managePilotAdmission(db, { action: "pause" });
-    await assertSucceeds(getDoc(doc(user("author"), "wood_wastes", "active")));
-    await assert.rejects(managePilotAdmission(db, { action: "approve", uids: ["receiver"] }),
-      { code: "pilot_paused" });
-    await managePilotAdmission(db, { action: "resume" });
-    await managePilotAdmission(db, { action: "approve", uids: ["receiver"] });
-    await assertSucceeds(getDoc(doc(user("receiver"), "withdrawal_requests", "receipt")));
-    await managePilotAdmission(db, { action: "revoke", uids: ["receiver"] });
-    await assertFails(getDoc(doc(user("receiver"), "withdrawal_requests", "receipt")));
-
-    for (const approvedUids of [["author", "author"], ["author", { invalid: true }],
-      ["author", ...Array.from({ length: 100 }, (_, index) => `over_${index}`)]]) {
-      await db.set(PILOT_ADMISSION_PATH, { mode: "enforced", accepting: true, approvedUids });
-      await assertFails(getDoc(doc(user("author"), "wood_wastes", "active")));
-    }
-  } finally {
-    await db.remove(PILOT_ADMISSION_PATH);
-  }
-});
-
-test("only one concurrent approval can take the last seat", async () => {
-  const db = new Firestore(project, async () => "owner", `${emulator.origin}/v1`);
-  const approvedUids = Array.from({ length: 99 }, (_, index) => `occupied_${index}`);
-  await db.set(PILOT_ADMISSION_PATH, { mode: "enforced", accepting: true, approvedUids });
-  try {
-    const outcomes = await Promise.allSettled(["author", "receiver"].map((uid) =>
-      managePilotAdmission(db, { action: "approve", uids: [uid] })
-    ));
-    assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1);
-    assert.equal(outcomes.find((outcome) => outcome.status === "rejected").reason.code, "pilot_capacity");
-    assert.equal((await db.get(PILOT_ADMISSION_PATH)).approvedUids.length, 100);
-  } finally {
-    await db.remove(PILOT_ADMISSION_PATH);
-  }
 });
