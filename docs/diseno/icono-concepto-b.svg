@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="WoodMatch: pin de piezas de madera que encajan">
+  <title>WoodMatch — concepto B (pin-match)</title>
+  <path fill="#1E5B3A" d="M54 6C35 6 20 21 20 40c0 24 34 62 34 62s34-38 34-62C88 21 73 6 54 6Z"/>
+  <circle cx="54" cy="39" r="19" fill="#F4E9D8"/>
+  <path fill="#B07A45" d="M40 30h12v6c4 0 4 8 0 8v8H40Z"/>
+  <path fill="#7A4E2D" d="M68 30H56v6c-4 0-4 8 0 8v8h12Z"/>
+  <path stroke="#5E3A1F" stroke-width="1.6" d="M43 36h6M43 46h6M59 36h6M59 46h6"/>
+</svg>
