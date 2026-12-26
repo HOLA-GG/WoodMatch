@@ -31,6 +31,18 @@ let auth,
   generation = 0,
   authorized = false,
   sessionVersion = 0;
+// Lecturas cacheadas 30 s y deduplicadas en vuelo: recorrer módulos no debe
+// agotar la cuota del servidor (30/min en woodmatch-admin) ni un 429 debe
+// borrar la última tabla visible. Las mutaciones invalidan la caché.
+const readOperations = new Set([
+  "summary",
+  "publications",
+  "users",
+  "audit",
+  "cases",
+  "caseDetails",
+]);
+const responseCache = new Map(), inFlight = new Map();
 const day = 86400000;
 $("from").value = new Date(Date.now() - 90 * day).toISOString().slice(0, 10);
 $("to").value = new Date().toISOString().slice(0, 10);
@@ -39,6 +51,8 @@ function clear() {
   generation++;
   sessionVersion++;
   authorized = false;
+  responseCache.clear();
+  inFlight.clear();
   $("view").replaceChildren();
   $("filters").hidden = true;
   $("detail").close();
@@ -50,6 +64,21 @@ function setBusy(form, busy) {
   );
 }
 async function api(operation, data = {}) {
+  if (!readOperations.has(operation)) return apiRequest(operation, data);
+  const key = operation + JSON.stringify(data),
+    cached = responseCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) return cached.body;
+  if (inFlight.has(key)) return inFlight.get(key);
+  const request = apiRequest(operation, data)
+    .then((body) => {
+      responseCache.set(key, { at: Date.now(), body });
+      return body;
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+async function apiRequest(operation, data = {}) {
   if (!auth?.currentUser) throw Error("Inicia sesión para continuar.");
   const requestSession = sessionVersion, requestUid = auth.currentUser.uid;
   const token = await auth.currentUser.getIdToken();
@@ -63,17 +92,27 @@ async function api(operation, data = {}) {
     cache: "no-store",
     signal: AbortSignal.timeout(operation === "deleteUser" ? 120000 : 30000),
   });
-  const body = await response.json();
+  const body = await response.json().catch(() => ({}));
   if (
     requestSession !== sessionVersion || auth.currentUser?.uid !== requestUid
   ) throw Error("La sesión cambió.");
   if (!response.ok) {
     if ([401, 403].includes(response.status)) {
       clear();
+      $("login").hidden = false;
+      $("logout").hidden = true;
       message(body.error || "Vuelve a iniciar sesión.");
     }
-    throw Error(body.error || "No se pudo completar la operación.");
+    // Un 429 es cuota, no pérdida de sesión: no se limpia el estado y la
+    // vista conserva los últimos datos (ver render()).
+    throw Error(
+      body.error ||
+        (response.status === 429
+          ? "Espera un minuto antes de volver a consultar."
+          : "No se pudo completar la operación."),
+    );
   }
+  if (!readOperations.has(operation)) responseCache.clear();
   return body.data;
 }
 function card(title, value, caption) {
@@ -316,7 +355,10 @@ function userDetail(r) {
 async function render() {
   const run = ++generation;
   const view = $("view");
-  view.replaceChildren(el("p", "Cargando…"));
+  // Con sesión ya autorizada se conserva la última tabla mientras carga y si
+  // la consulta falla (p. ej. 429); solo la primera carga muestra "Cargando…".
+  if (!authorized) view.replaceChildren(el("p", "Cargando…"));
+  else message("Cargando…");
   try {
     let body;
     if (page === "Resumen" || page === "Servicios TI") {
@@ -476,7 +518,7 @@ async function render() {
     }
   } catch (e) {
     if (run !== generation) return;
-    view.replaceChildren();
+    if (!authorized) view.replaceChildren(el("p", e.message));
     message(e.message);
   }
 }
