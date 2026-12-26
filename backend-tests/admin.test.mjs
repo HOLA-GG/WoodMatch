@@ -171,3 +171,52 @@ test("reopen requires resolved state, current revision and auditable reason", as
     "REABIERTO",
   );
 });
+
+// SEC-01 (auditoría PR #20): un actor sin webAdmin —aunque traiga un rol
+// genérico— es denegado en TODAS las operaciones, de lectura y de escritura,
+// antes de tocar la base de datos. La allowlist de administradores y el
+// origen CORS se verifican en admin-edge.test.ts; la verificación con
+// cuentas reales de prueba queda para la validación física (Fase 3).
+test("SEC-01: non-admin actor is denied on every operation without touching data", async () => {
+  const operations = [
+    "cases",
+    "users",
+    "publications",
+    "audit",
+    "caseDetails",
+    "updateSupportCase",
+    "reopenCase",
+    "moderatePublication",
+    "renameUser",
+    "notifyUser",
+    "deleteUser",
+  ];
+  for (const operation of operations) {
+    const { rows, dep } = fixture();
+    let touched = false;
+    const guard = (fn) => async (...args) => {
+      touched = true;
+      return fn(...args);
+    };
+    dep.db = {
+      get: guard(dep.db.get),
+      set: guard(dep.db.set),
+      all: guard(dep.db.all),
+      profiles: guard(dep.db.profiles),
+      atomic: guard(dep.db.atomic),
+    };
+    await assert.rejects(
+      () =>
+        adminOperation(
+          dep,
+          { uid: "intruder", admin: true, role: "admin", auth_time: 10 },
+          operation,
+          data("user", { confirmation: "user" }),
+        ),
+      (error) => error.status === 403,
+      operation,
+    );
+    assert.equal(touched, false, operation + " touched the database");
+    assert.equal(rows.has("administration_audit/op"), false, operation);
+  }
+});

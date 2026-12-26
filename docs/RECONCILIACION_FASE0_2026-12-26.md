@@ -98,6 +98,17 @@ login), UX-08 (confirmación antes de enviar avisos) y SEC-01 (verificación
 de roles/permisos por operación con cuentas de prueba). Propuestas visuales
 en `docs/diseno/pantallas-pin-match.md`.
 
+**Actualización Fase 1 (2026-12-26, misma rama/PR #25):** UX-01…UX-08
+corregidos en el cliente del dashboard con pruebas de regresión
+(`backend-tests/dashboard-client.test.mjs`) y smoke web ampliado (navegación
+deshabilitada sin sesión, aviso en dos pasos, menú móvil colapsable). De
+SEC-01 se añadió la prueba de denegación por operación a un actor no
+administrador (`backend-tests/admin.test.mjs`), que se suma a las ya
+existentes de allowlist, CORS y tokens (`admin-edge.test.ts`); sigue
+pendiente la verificación con cuentas reales de prueba y denegación a un
+tercero en entorno controlado (Fase 3), sin tocar límites ni permisos del
+servidor.
+
 ## 5. Qué no se pudo verificar
 
 - Versiones realmente desplegadas hoy de `woodmatch-admin` y

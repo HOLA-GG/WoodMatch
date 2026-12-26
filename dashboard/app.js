@@ -60,6 +60,16 @@ function clear() {
   $("detail").close();
   $("detailContent").replaceChildren();
 }
+// UX-01: sin sesión las secciones se ven deshabilitadas (también para
+// teclado) en vez de parecer activas sin navegar.
+function setNavEnabled(enabled) {
+  document.querySelectorAll("nav button").forEach((b) => {
+    b.disabled = !enabled;
+    if (enabled) b.removeAttribute("title");
+    else b.title = "Requiere iniciar sesión";
+  });
+  $("navNote").hidden = enabled;
+}
 function setBusy(form, busy) {
   form.querySelectorAll("button,input,select,textarea").forEach((n) =>
     n.disabled = busy
@@ -101,6 +111,7 @@ async function apiRequest(operation, data = {}) {
   if (!response.ok) {
     if ([401, 403].includes(response.status)) {
       clear();
+      setNavEnabled(false);
       $("login").hidden = false;
       $("logout").hidden = true;
       message(body.error || "Vuelve a iniciar sesión.");
@@ -150,7 +161,7 @@ function open(title) {
   $("detail").showModal();
   return $("detailContent");
 }
-function actionForm(container, operation, data, fields, destructive = false) {
+function actionForm(container, operation, data, fields, destructive = false, confirmSummary = null) {
   const f = el("form", undefined, "operation-form");
   const inputs = fields(f), reason = field(f, "Motivo", "textarea");
   reason.required = true;
@@ -173,6 +184,18 @@ function actionForm(container, operation, data, fields, destructive = false) {
   }
   const result = el("p", undefined, "form-result");
   result.setAttribute("role", "status");
+  // UX-08: enviar un aviso exige ver el resumen (destinatario, contenido y
+  // permiso) y confirmar explícitamente; editar cualquier campo reinicia
+  // la confirmación para que el resumen confirmado sea el que se envía.
+  let confirmed = false;
+  if (confirmSummary) {
+    f.addEventListener("input", () => {
+      if (!confirmed) return;
+      confirmed = false;
+      submit.textContent = "Guardar cambio";
+      result.textContent = "";
+    });
+  }
   const submit = el(
     "button",
     destructive ? "Eliminar cuenta" : "Guardar cambio",
@@ -182,11 +205,18 @@ function actionForm(container, operation, data, fields, destructive = false) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (!f.reportValidity()) return;
+    const values = Object.fromEntries(
+      Object.entries(inputs).map(([k, n]) => [k, n.value]),
+    );
+    if (confirmSummary && !confirmed) {
+      confirmed = true;
+      result.textContent = confirmSummary(values, reason.value);
+      submit.textContent = "Confirmar y enviar aviso";
+      submit.focus();
+      return;
+    }
     setBusy(f, true);
     try {
-      const values = Object.fromEntries(
-        Object.entries(inputs).map(([k, n]) => [k, n.value]),
-      );
       await api(operation, {
         ...data,
         ...values,
@@ -350,6 +380,12 @@ function userDetail(r) {
       title: field(f, "Título"),
       body: field(f, "Mensaje", "textarea"),
     }),
+    false,
+    (values, reason) =>
+      `Vas a enviar un aviso a ${r.name}. Título: «${values.title}». ` +
+      `Mensaje: «${values.body}». Motivo registrado: «${reason}». ` +
+      "Se enviará con tu sesión administrativa y el servidor verificará " +
+      "el permiso. Pulsa «Confirmar y enviar aviso» para enviarlo.",
   );
   box.append(el("h3", "Eliminar cuenta"));
   actionForm(box, "deleteUser", { id: r.uid }, () => ({}), true);
@@ -508,6 +544,12 @@ async function render() {
                 title: field(f, "Título"),
                 body: field(f, "Mensaje", "textarea"),
               }),
+              false,
+              (values, reason) =>
+      `Vas a enviar un aviso a ${r.name}. Título: «${values.title}». ` +
+      `Mensaje: «${values.body}». Motivo registrado: «${reason}». ` +
+      "Se enviará con tu sesión administrativa y el servidor verificará " +
+      "el permiso. Pulsa «Confirmar y enviar aviso» para enviarlo.",
             );
           },
         ),
@@ -543,6 +585,7 @@ async function start() {
     await setPersistence(auth, inMemoryPersistence);
     onAuthStateChanged(auth, (user) => {
       clear();
+      setNavEnabled(!!user);
       $("login").hidden = !!user;
       $("logout").hidden = !user;
       message(user ? "Verificando acceso…" : "Inicia sesión para continuar.");
@@ -598,6 +641,10 @@ for (const b of document.querySelectorAll("nav button")) {
     render();
   };
 }
+$("navToggle").onclick = () => {
+  const nav = $("sections"), open = nav.classList.toggle("open");
+  $("navToggle").setAttribute("aria-expanded", String(open));
+};
 for (const id of ["season", "appearance"]) {
   $(id).value = localStorage.getItem("woodmatch-" + id) || $(id).value;
   $(id).onchange = () => {

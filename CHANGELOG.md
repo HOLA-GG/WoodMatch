@@ -38,6 +38,16 @@ versionado semántico para la app Android.
 
 ### Corregido
 
+- Dashboard (Fase 1, auditoría PR #20): navegación deshabilitada sin sesión
+  (UX-01), marca en una línea en tablet (UX-02), anillo de foco de doble
+  contorno con contraste suficiente en temas claros y oscuros (UX-03),
+  navegación móvil colapsable que ya no desplaza el acceso (UX-04), control
+  «Tema» renombrado a «Temporada» (UX-05), iconos decorativos fuera del
+  nombre accesible (UX-06), texto de acceso que explica permisos y sesión en
+  memoria (UX-07) y confirmación en dos pasos con resumen de destinatario,
+  contenido y permiso antes de enviar un aviso (UX-08). SEC-01: prueba de
+  regresión que deniega a un actor no administrador en las 11 operaciones
+  sin tocar datos; la verificación con cuentas reales queda para la Fase 3.
 - Dashboard: las consultas de lectura se deduplican y se cachean 30 s en el
   cliente, un HTTP 429 ya no borra la tabla ni se confunde con pérdida de
   sesión, y un 401/403 vuelve a mostrar el formulario de acceso. No se cambió

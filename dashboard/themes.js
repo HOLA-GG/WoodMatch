@@ -11,6 +11,7 @@ const light = {
     "muted": "#414844",
     "outline": "#717973",
     "tertiary": "#FFDBC8",
+    "focus": "#7A4E00",
   },
   "SPRING": {
     "primary": "#5E7C22",
@@ -24,6 +25,7 @@ const light = {
     "muted": "#51493D",
     "outline": "#827A69",
     "tertiary": "#C7EEE5",
+    "focus": "#7A4E00",
   },
   "AUTUMN": {
     "primary": "#365B43",
@@ -37,6 +39,7 @@ const light = {
     "muted": "#55443B",
     "outline": "#8A7366",
     "tertiary": "#D7CCC8",
+    "focus": "#7A4E00",
   },
   "SNOW": {
     "primary": "#24645D",
@@ -50,6 +53,7 @@ const light = {
     "muted": "#3F4B52",
     "outline": "#6E7A82",
     "tertiary": "#B2EBF2",
+    "focus": "#7A4E00",
   },
 };
 const dark = {
@@ -117,6 +121,7 @@ export function applyTheme(season, appearance) {
       muted: "#" + p[7],
       outline: "#" + p[8],
       tertiary: "#" + p[2],
+      focus: "#FFD166",
     };
   }
   for (const [key, v] of Object.entries(c)) {
