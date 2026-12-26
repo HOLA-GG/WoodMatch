@@ -30,6 +30,7 @@ let auth,
   page = "Resumen",
   generation = 0,
   authorized = false,
+  renderedPage = null,
   sessionVersion = 0;
 // Lecturas cacheadas 30 s y deduplicadas en vuelo: recorrer módulos no debe
 // agotar la cuota del servidor (30/min en woodmatch-admin) ni un 429 debe
@@ -51,6 +52,7 @@ function clear() {
   generation++;
   sessionVersion++;
   authorized = false;
+  renderedPage = null;
   responseCache.clear();
   inFlight.clear();
   $("view").replaceChildren();
@@ -355,9 +357,12 @@ function userDetail(r) {
 async function render() {
   const run = ++generation;
   const view = $("view");
-  // Con sesión ya autorizada se conserva la última tabla mientras carga y si
-  // la consulta falla (p. ej. 429); solo la primera carga muestra "Cargando…".
-  if (!authorized) view.replaceChildren(el("p", "Cargando…"));
+  // Al recargar el mismo módulo con sesión autorizada se conserva su última
+  // tabla mientras carga y si la consulta falla (p. ej. 429). Al cambiar de
+  // módulo se muestra "Cargando…": la tabla anterior no debe seguir visible
+  // ni interactuable como si fuera la del módulo nuevo.
+  const keepView = authorized && renderedPage === page;
+  if (!keepView) view.replaceChildren(el("p", "Cargando…"));
   else message("Cargando…");
   try {
     let body;
@@ -376,6 +381,7 @@ async function render() {
       );}
     if (run !== generation) return;
     authorized = true;
+    renderedPage = page;
     $("filters").hidden = !(page === "Resumen" || page === "Servicios TI");
     view.replaceChildren(el("h2", page));
     if (page === "Resumen") {
@@ -518,7 +524,7 @@ async function render() {
     }
   } catch (e) {
     if (run !== generation) return;
-    if (!authorized) view.replaceChildren(el("p", e.message));
+    if (!keepView) view.replaceChildren(el("p", e.message));
     message(e.message);
   }
 }

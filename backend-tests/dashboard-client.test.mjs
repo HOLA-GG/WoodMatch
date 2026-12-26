@@ -22,8 +22,10 @@ test("dashboard client keeps last view on 429 and only clears on 401/403", () =>
   assert.match(source, /response\.status === 429/);
   assert.match(source, /\[401, 403\]\.includes\(response\.status\)/);
   assert.doesNotMatch(source, /\[401, 403, 429\]/);
-  // La vista solo se reemplaza por "Cargando…" antes de autorizar la sesión.
-  assert.match(source, /if \(!authorized\) view\.replaceChildren/);
+  // La última tabla solo se conserva al recargar el mismo módulo; al cambiar
+  // de módulo la vista anterior no sigue visible ni interactuable.
+  assert.match(source, /const keepView = authorized && renderedPage === page/);
+  assert.match(source, /if \(!keepView\) view\.replaceChildren/);
 });
 
 test("dashboard client shows the login form again after 401/403", () => {
