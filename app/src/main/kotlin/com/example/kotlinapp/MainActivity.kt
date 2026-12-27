@@ -128,7 +128,7 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun WoodMatchApp(
+private fun WoodMatchApp(
     seasonMode: String,
     appearance: String,
     onSeason: (String) -> Unit,
