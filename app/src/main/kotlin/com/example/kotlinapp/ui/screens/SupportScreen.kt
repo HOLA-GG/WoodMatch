@@ -87,6 +87,7 @@ fun SupportScreen(
                 }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Enviar caso") }
         }
+        }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (focusedCaseId == null) {
