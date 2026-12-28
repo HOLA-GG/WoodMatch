@@ -3,7 +3,8 @@ package com.example.kotlinapp.ui.pilot
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -33,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun PilotProfile(
     seasonMode: String,
@@ -55,6 +57,11 @@ fun PilotProfile(
     var message by remember { mutableStateOf<String?>(null) }
     val prefs = remember { PilotPreferences.store(context) }
     var diagnostics by remember { mutableStateOf(prefs.getBoolean("diagnostics", false)) }
+    var appearanceExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val appearanceRequester = remember { BringIntoViewRequester() }
+    LaunchedEffect(appearanceExpanded) {
+        if (appearanceExpanded) appearanceRequester.bringIntoView()
+    }
 
     fun openExternal(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -65,44 +72,58 @@ fun PilotProfile(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Text("Tu espacio", style = MaterialTheme.typography.headlineMedium)
-        Text("Cuida tu perfil y haz WoodMatch más cómodo para ti.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-            Column(
-                Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(
-                    MaterialTheme.colorScheme.primaryContainer,
-                    MaterialTheme.colorScheme.secondaryContainer,
-                ))).padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)) {
-                        Icon(Icons.Outlined.Spa, null, Modifier.padding(12.dp).size(30.dp),
-                            tint = MaterialTheme.colorScheme.primary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Mi perfil", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            FilledTonalIconButton(onClick = { appearanceExpanded = !appearanceExpanded }) {
+                Icon(Icons.Outlined.Settings, "Preferencias de apariencia")
+            }
+        }
+        Box(Modifier.fillMaxWidth()) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(com.example.kotlinapp.R.drawable.welcome_transform),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().height(230.dp),
+            )
+            Card(Modifier.fillMaxWidth().padding(top = 185.dp), shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape,
+                        modifier = Modifier.size(56.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(user?.name?.take(1)?.uppercase() ?: "W",
+                                style = MaterialTheme.typography.headlineSmall)
+                        }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(user?.name ?: "Explorador", style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(user?.name?.ifBlank { "Miembro de WoodMatch" } ?: "Explorador",
+                            style = MaterialTheme.typography.titleLarge)
                         Text(user?.typedRole?.displayName ?: "Invitado",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (AuthRepository.isAuthenticated) Text(user?.sectorSuba.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (AuthRepository.isAuthenticated) IconButton(onClick = onEditProfile, enabled = !busy) {
+                        Icon(Icons.Outlined.Edit, "Editar mi perfil", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                if (AuthRepository.isAuthenticated) {
-                    Text(user?.email.orEmpty(), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    FilledTonalButton(onClick = onEditProfile, enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Icon(Icons.Outlined.Edit, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Editar mi perfil")
-                    }
-                } else Text("Inicia sesión para compartir y coordinar materiales.",
-                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        if (AuthRepository.isAuthenticated) Card(
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
+            Column {
+                ProfileAction(Icons.Outlined.Person, "Gestionar mi perfil", onEditProfile, enabled = !busy)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                ProfileAction(Icons.Outlined.Lock, "Contraseña y seguridad", onChangePassword, enabled = !busy)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                ProfileAction(Icons.Outlined.Notifications, "Notificaciones y avisos", onNotifications, enabled = !busy)
             }
         }
         message?.let { StatusMessage(it) }
@@ -128,7 +149,9 @@ fun PilotProfile(
             }
         }
 
-        SettingsGroup(Icons.Outlined.Palette, "Apariencia", "Elige cómo quieres ver WoodMatch") {
+        SettingsGroup(Icons.Outlined.Palette, "Apariencia", "Elige cómo quieres ver WoodMatch",
+            expanded = appearanceExpanded, onExpandedChange = { appearanceExpanded = it },
+            modifier = Modifier.bringIntoViewRequester(appearanceRequester)) {
             SettingOption("Sistema", "Sigue la apariencia de tu teléfono", Icons.Outlined.Settings,
                 appearance == "SYSTEM") { onAppearance("SYSTEM") }
             SettingOption("Claro", "Superficies cálidas y detalles botánicos", Icons.Outlined.LightMode,
@@ -301,24 +324,50 @@ fun PilotProfile(
 }
 
 @Composable
-private fun SettingsGroup(icon: ImageVector, title: String, subtitle: String, content: @Composable ColumnScope.() -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.medium) {
-                    Icon(icon, null, Modifier.padding(10.dp).size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun SettingsGroup(
+    icon: ImageVector, title: String, subtitle: String,
+    expanded: Boolean? = null, onExpandedChange: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var locallyExpanded by androidx.compose.runtime.saveable.rememberSaveable(title) { mutableStateOf(false) }
+    val open = expanded ?: locallyExpanded
+    Card(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column {
+            Surface(onClick = {
+                if (onExpandedChange != null) onExpandedChange(!open) else locallyExpanded = !open
+            }, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(18.dp).heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        if (open) "Contraer $title" else "Expandir $title")
                 }
             }
-            content()
+            androidx.compose.animation.AnimatedVisibility(open) {
+                Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAction(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.padding(18.dp).heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Icon(Icons.Outlined.ChevronRight, null)
         }
     }
 }

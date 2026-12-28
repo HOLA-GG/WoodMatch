@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 56" role="img" aria-labelledby="title desc">
+  <title id="title">WoodMatch — pin-match</title>
+  <desc id="desc">Pin de ubicación con dos piezas de madera que encajan.</desc>
+  <path fill="#1E5B3A" stroke="#FFF9ED" stroke-width="2" stroke-linejoin="round" d="M24 2C13.5 2 5 10.5 5 21c0 11 12 25 19 33 7-8 19-22 19-33C43 10.5 34.5 2 24 2Z"/>
+  <circle cx="24" cy="21" r="15" fill="#F6EAD6"/>
+  <path fill="#8A542F" d="M10 13q0-2 2-2h10v5c4 0 4 6 0 6v9H12q-2 0-2-2Z"/>
+  <path fill="#C99559" d="M11 12h10v5c4 0 4 4 0 4v9H11Z"/>
+  <path fill="#704324" d="M38 13q0-2-2-2H25v5c4 0 4 6 0 6v9h11q2 0 2-2Z"/>
+  <path fill="#A66D3D" d="M37 12H26v3c4 1 4 7 0 8v7h11Z"/>
+  <path fill="none" stroke="#80502E" stroke-width=".9" stroke-linecap="round" d="M13 15c3-1 4 1 6 0m-6 9c2-1 4 1 7 0m8-10c3 1 5-1 7 0m-6 12c2-2 5 1 6-1"/>
+  <path fill="none" stroke="#F0CB91" stroke-width=".8" stroke-linecap="round" d="M13 19c2-1 4 1 6 0m10 0c2-1 4 1 6 0"/>
+</svg>

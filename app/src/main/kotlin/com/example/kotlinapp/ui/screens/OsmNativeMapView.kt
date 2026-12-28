@@ -38,6 +38,14 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 
+/** The current backend uses RESERVADO for a reservation, not a separate pickup-in-progress state. */
+internal fun mapMarkerResource(item: WoodWasteItem): Int = when {
+    item.status.equals("RESERVADO", ignoreCase = true) -> R.drawable.ic_map_pin_blue
+    item.status.equals("HALLAZGO", ignoreCase = true) ||
+        item.entryType.equals("HALLAZGO", ignoreCase = true) -> R.drawable.ic_map_pin_yellow
+    else -> R.drawable.ic_map_pin_green
+}
+
 /** One native map for browsing and selecting locations. No provider substitutions. */
 @Composable
 fun OsmNativeMapView(
@@ -182,12 +190,7 @@ fun OsmNativeMapView(
                             icon =
                                 androidx.core.content.ContextCompat.getDrawable(
                                         context,
-                                        if (
-                                            item.status == "RESERVADO" ||
-                                                item.entryType == "HALLAZGO"
-                                        )
-                                            R.drawable.ic_map_pin_orange
-                                        else R.drawable.ic_map_pin_green,
+                                        mapMarkerResource(item),
                                     )
                                     ?.mutate()
                             setOnMarkerClickListener { _, _ ->
