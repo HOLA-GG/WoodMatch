@@ -28,14 +28,20 @@ import com.example.kotlinapp.ui.screens.*
 import com.example.kotlinapp.ui.theme.WoodMatchTheme
 import com.google.firebase.FirebaseApp
 import com.google.firebase.crashlytics.FirebaseCrashlytics
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
-    private var openNotifications by mutableStateOf(false)
+    private var pendingNotice by mutableStateOf<NoticeTarget?>(null)
 
     private fun receiveNotificationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra("openNotifications", false) == true) {
-            openNotifications = true
-            intent.removeExtra("openNotifications")
+        if (intent?.getBooleanExtra(OPEN_NOTIFICATIONS, false) == true) {
+            pendingNotice = NoticeTarget(
+                requestId = noticeId(intent.getStringExtra(NOTICE_REQUEST)),
+                caseId = noticeId(intent.getStringExtra(NOTICE_CASE)),
+                recipientId = noticeId(intent.getStringExtra(NOTICE_RECIPIENT)),
+                id = noticeId(intent.getStringExtra(NOTICE_ID)),
+            )
+            intent.removeExtra(OPEN_NOTIFICATIONS)
         }
     }
 
@@ -46,14 +52,27 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("pending_notifications_navigation", openNotifications)
+        pendingNotice?.let { notice ->
+            outState.putBoolean(OPEN_NOTIFICATIONS, true)
+            outState.putString(NOTICE_REQUEST, notice.requestId)
+            outState.putString(NOTICE_CASE, notice.caseId)
+            outState.putString(NOTICE_RECIPIENT, notice.recipientId)
+            outState.putString(NOTICE_ID, notice.id)
+        }
         super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        openNotifications = savedInstanceState?.getBoolean("pending_notifications_navigation", false) ?: false
+        if (savedInstanceState?.getBoolean(OPEN_NOTIFICATIONS) == true) {
+            pendingNotice = NoticeTarget(
+                requestId = noticeId(savedInstanceState.getString(NOTICE_REQUEST)),
+                caseId = noticeId(savedInstanceState.getString(NOTICE_CASE)),
+                recipientId = noticeId(savedInstanceState.getString(NOTICE_RECIPIENT)),
+                id = noticeId(savedInstanceState.getString(NOTICE_ID)),
+            )
+        }
         receiveNotificationIntent(intent)
         ReportRepository.init(applicationContext)
         WoodWasteRepository.init(applicationContext)
@@ -87,8 +106,8 @@ class MainActivity : FragmentActivity() {
                     seasonMode = mode,
                     appearance = appearance,
                     textScale = textScale,
-                    openNotifications = openNotifications,
-                    onNotificationsConsumed = { openNotifications = false },
+                    pendingNotice = pendingNotice,
+                    onNotificationsConsumed = { pendingNotice = null },
                     onSeason = {
                         mode = it
                         season = PilotPreferences.resolvedSeason(it)
@@ -109,14 +128,14 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun WoodMatchApp(
+private fun WoodMatchApp(
     seasonMode: String,
     appearance: String,
     onSeason: (String) -> Unit,
     onAppearance: (String) -> Unit,
     textScale: Float = 1f,
     onTextScale: (Float) -> Unit = {},
-    openNotifications: Boolean = false,
+    pendingNotice: NoticeTarget? = null,
     onNotificationsConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -125,13 +144,33 @@ fun WoodMatchApp(
     val nav = rememberNavController()
     val back by nav.currentBackStackEntryAsState()
     val route = back?.destination?.route.orEmpty()
-    // Wait for session restoration/login and the normal landing route before opening the inbox.
-    // This avoids racing SplashScreen's navigation and consuming a tap before authentication.
-    LaunchedEffect(openNotifications, user?.uid, route) {
+    val scope = rememberCoroutineScope()
+    // Wait for session restoration/login and the normal landing route before opening the
+    // notice destination. This avoids racing SplashScreen's navigation and consuming a tap
+    // before authentication. A notice addressed to another account is dropped, never opened.
+    LaunchedEffect(pendingNotice, user?.uid, route) {
+        val notice = pendingNotice ?: return@LaunchedEffect
         val startup = setOf("", "splash", "login", "register", "onboarding", "forgot_password")
-        if (openNotifications && AuthRepository.isAuthenticated && route !in startup) {
-            onNotificationsConsumed()
-            if (route != "notifications") nav.navigate("notifications") { launchSingleTop = true }
+        val activeUid = user?.uid ?: return@LaunchedEffect
+        if (!AuthRepository.isAuthenticated || route in startup) return@LaunchedEffect
+        onNotificationsConsumed()
+        if (notice.recipientId != null && notice.recipientId != activeUid) return@LaunchedEffect
+        val isOpen = when {
+            notice.caseId != null -> route == "support/{id}" && back?.arguments?.getString("id") == notice.caseId
+            notice.requestId != null -> route == "request/{id}" && back?.arguments?.getString("id") == notice.requestId
+            else -> route == "notifications"
+        }
+        if (!isOpen) {
+            if (route != "notifications" && !nav.popBackStack("notifications", inclusive = false))
+                nav.navigate("notifications") { launchSingleTop = true }
+            if (notice.route != "notifications") nav.navigate(notice.route) { launchSingleTop = true }
+        }
+        notice.id?.let { id ->
+            scope.launch {
+                runCatching {
+                    com.example.kotlinapp.data.network.PilotApi.call("markNotificationRead", mapOf("id" to id))
+                }
+            }
         }
     }
     val tabs = listOf("dashboard", "tree_map", "report_tree", "view_reports", "my_activity", "profile", "entities", "species", "guest", "guest_map")
@@ -151,6 +190,7 @@ fun WoodMatchApp(
         go("edit/${item.id}")
     }
     fun logout() {
+        onNotificationsConsumed()
         nav.navigate("login") { popUpTo(0) { inclusive = true } }
     }
     fun enterGuest() {
@@ -310,6 +350,24 @@ fun WoodMatchApp(
                     },
                 )
             }
+            composable(
+                "request/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = noticeId(entry.arguments?.getString("id"))
+                if (AuthRepository.isAuthenticated && id != null) MyActivityScreen(
+                    onExplore = { go("view_reports") },
+                    onEdit = ::edit,
+                    focusedRequestId = id,
+                    onBack = { nav.popBackStack() },
+                    onList = {
+                        nav.navigate("my_activity") {
+                            popUpTo("request/{id}") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
+                ) else AccessMessage("Inicia sesión para ver esta solicitud.") { nav.popBackStack() }
+            }
             composable("profile") {
                 PilotProfile(
                     seasonMode = seasonMode,
@@ -353,13 +411,28 @@ fun WoodMatchApp(
                 if (AuthRepository.isAuthenticated) NotificationsScreen(
                     onBack = { nav.popBackStack() },
                     onOpen = { requestId, caseId ->
-                        if (caseId.isNotBlank()) go("support")
-                        else if (requestId.isNotBlank()) go("my_activity")
-                        else go("dashboard")
+                        val target = NoticeTarget(requestId = noticeId(requestId), caseId = noticeId(caseId))
+                        if (target.route == "notifications") go("dashboard") else go(target.route)
                     },
                 ) else AccessMessage("Inicia sesión para consultar tus avisos.") { nav.popBackStack() }
             }
             composable("support") { SupportScreen(onBack = { nav.popBackStack() }) }
+            composable(
+                "support/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = noticeId(entry.arguments?.getString("id"))
+                if (AuthRepository.isAuthenticated && id != null) SupportScreen(
+                    onBack = { nav.popBackStack() },
+                    focusedCaseId = id,
+                    onList = {
+                        nav.navigate("support") {
+                            popUpTo("support/{id}") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
+                ) else AccessMessage("Inicia sesión para ver este caso.") { nav.popBackStack() }
+            }
             composable("species") {
                 SpeciesScreen(onNavigateBack = { nav.popBackStack() })
             }

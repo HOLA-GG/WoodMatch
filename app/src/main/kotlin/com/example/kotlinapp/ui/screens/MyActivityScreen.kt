@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +33,9 @@ fun MyActivityScreen(
     onExplore: () -> Unit,
     onEdit: (WoodWasteItem) -> Unit = {},
     onImport: (TreeReport) -> Unit = {},
+    focusedRequestId: String? = null,
+    onBack: () -> Unit = {},
+    onList: () -> Unit = {},
 ) {
     val user by AuthRepository.currentUser.collectAsState()
     val all by WoodWasteRepository.items.collectAsState()
@@ -78,13 +82,22 @@ fun MyActivityScreen(
         transitionReason = ""
         pending = request to action
     }
-    val mine = all.filter { it.authorId == user?.uid }
+    val mine = if (focusedRequestId != null) emptyList() else all.filter { it.authorId == user?.uid }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(vertical = 20.dp),
     ) {
-        item {
+        if (focusedRequestId != null) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") }
+                    Text("Detalle de la solicitud", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                }
+                TextButton(onClick = onList) { Text("Ver toda mi actividad") }
+            }
+        }
+        if (focusedRequestId == null) item {
             ActivityHero(
                 publications = mine.size,
                 active = requests.count { it.isPending || it.isAccepted },
@@ -300,15 +313,18 @@ fun MyActivityScreen(
                     "Al solicitar un material o recibir una solicitud, podrás coordinar y confirmar la entrega desde este espacio.",
                 )
             }
-        item {
+        if (focusedRequestId == null) item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("TODAS" to "Todas", "ACTIVAS" to "En proceso", "COMPLETADA" to "Completadas", "CANCELADA" to "Canceladas", "RECHAZADA" to "Rechazadas", "VENCIDA" to "Vencidas").forEach { (value,label) ->
                     FilterChip(selected = requestFilter == value, onClick = { requestFilter = value }, label = { Text(label) })
                 }
             }
         }
-        val visibleRequests = requests.filter { requestFilter == "TODAS" || (requestFilter == "ACTIVAS" && (it.isPending || it.isAccepted)) || it.status == requestFilter }
-        if (visibleRequests.isEmpty() && requests.isNotEmpty()) item { Text("No hay solicitudes en este estado.") }
+        val visibleRequests = if (focusedRequestId != null) requests.filter { it.id == focusedRequestId }
+            else requests.filter { requestFilter == "TODAS" || (requestFilter == "ACTIVAS" && (it.isPending || it.isAccepted)) || it.status == requestFilter }
+        if (focusedRequestId != null && visibleRequests.isEmpty() && !loading)
+            item { Text("Esta solicitud no está disponible para tu cuenta.") }
+        else if (visibleRequests.isEmpty() && requests.isNotEmpty()) item { Text("No hay solicitudes en este estado.") }
         items(visibleRequests, key = { "request_${it.id}" }) { request ->
             ActivityRequestCard(request, all.find { it.id == request.wasteId }, request.authorId == user?.uid, busy,
                 transition = { transition(request, it) }, notify = { message = it })
