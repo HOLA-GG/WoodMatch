@@ -228,6 +228,9 @@ fun WoodMatchApp(
                     onSpecies = { navigateTopLevel("species") },
                     onCatalog = { navigateTopLevel("view_reports") },
                     onEntities = { navigateTopLevel("entities") },
+                    onNotifications = { go("notifications") },
+                    onProfile = { navigateTopLevel("profile") },
+                    onEdit = ::edit,
                 )
             }
             composable("guest") {

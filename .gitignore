@@ -24,6 +24,7 @@ service-account*.json
 
 # Backend dependencies, emulator outputs and signing secrets
 node_modules/
+/.toolchain/
 .firebase/
 *-debug.log
 *.keystore

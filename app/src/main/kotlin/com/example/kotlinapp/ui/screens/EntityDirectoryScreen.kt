@@ -56,7 +56,43 @@ private val subaEntities = listOf(
         source = "https://monomerados.com/",
         sourceName = "Sitio oficial · Nuestras sedes",
     ),
+    SubaEntity(
+        id = "monomerados_carpintero", name = "Monomerados · Tienda Carpintero",
+        activity = "Suministros de carpintería, corte en seccionadora y canteo.",
+        address = "Carrera 107 # 139-29, Suba, Bogotá",
+        phone = "+573104110890", displayPhone = "310 411 0890",
+        website = "https://monomerados.com/",
+        source = "https://monomerados.com/terminos-y-condiciones/",
+        sourceName = "Monomerados · Nuestras sedes",
+    ),
+    SubaEntity(
+        id = "homecenter_suba", name = "Homecenter / Constructor · Suba",
+        activity = "Materiales y herramientas para proyectos de construcción y carpintería.",
+        address = "Avenida Carrera 104 # 148-07 · C.C. Plaza Imperial, local 1-52",
+        phone = "", displayPhone = "Consulta los canales de atención en su sitio oficial",
+        website = "https://www.homecenter.com.co/",
+        source = "https://www.homecenter.com.co/homecenter-co/content/tiendas/?cid=lndTIENDAS",
+        sourceName = "Homecenter · Directorio oficial de tiendas",
+    ),
+    publicEnterprise("muebles_dj", "Fábrica de muebles y Refacciones DJ",
+        "Fabricación y reparación de muebles.", "Calle 137 # 154A-85 · Santa Rita",
+        "+573142935365", "314 293 5365"),
+    publicEnterprise("countryart", "COUNTRYART",
+        "Decoración y arte sobre madera.", "Calle 152 # 94-44 · Pinar",
+        "+573152718082", "315 271 8082"),
+    publicEnterprise("crisalida", "Crisálida diseños y estampados",
+        "Productos personalizados en MDF, impresión 3D y estampado.",
+        "Carrera 104B # 129-11 · Aures 2", "+573123918744", "312 391 8744"),
+    publicEnterprise("fenix", "Sorprende con Fénix",
+        "Faroles en MDF y objetos decorativos.", "Calle 154 # 91-56 · Tuna Baja",
+        "+573174297267", "317 429 7267"),
 )
+
+private fun publicEnterprise(
+    id: String, name: String, activity: String, address: String, phone: String, displayPhone: String,
+) = SubaEntity(id, name, activity, address, phone, displayPhone, "",
+    "https://www.suba.gov.co/milocalidad/directorio-emprendimientos-suba",
+    "Alcaldía Local de Suba · Directorio de emprendimientos")
 
 @Composable
 fun EntityDirectoryScreen(onBack: () -> Unit) {
@@ -114,7 +150,7 @@ fun EntityDirectoryScreen(onBack: () -> Unit) {
                         Text("Directorio de referencia", style = MaterialTheme.typography.titleMedium)
                         Text("La vinculación y los excedentes de estas entidades no están confirmados en WoodMatch. Consulta disponibilidad y condiciones directamente; no retires materiales sin autorización.",
                             style = MaterialTheme.typography.bodySmall)
-                        Text("Datos públicos revisados: 26 de octubre de 2026.",
+                        Text("Referencias consultadas: noviembre de 2026. Confirma vigencia y atención antes de desplazarte.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -131,6 +167,7 @@ fun EntityDirectoryScreen(onBack: () -> Unit) {
                 singleLine = true,
             )
         }
+        item { Text("${visible.size} referencias locales · Madera, muebles y transformación", style = MaterialTheme.typography.labelMedium) }
         items(visible, key = { it.id }) { entity ->
             Card(
                 modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
@@ -165,7 +202,7 @@ fun EntityDirectoryScreen(onBack: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         Text("Ver ubicación")
                     }
-                    OutlinedButton(
+                    if (entity.phone.isNotBlank()) OutlinedButton(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         onClick = { open(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${entity.phone}"))) },
                     ) {
@@ -173,7 +210,7 @@ fun EntityDirectoryScreen(onBack: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         Text("Contactar")
                     }
-                    TextButton(modifier = Modifier.fillMaxWidth(),
+                    if (entity.website.isNotBlank()) TextButton(modifier = Modifier.fillMaxWidth(),
                         onClick = { open(Intent(Intent.ACTION_VIEW, Uri.parse(entity.website))) }) {
                         Text("Visitar sitio oficial")
                         Spacer(Modifier.width(8.dp))
