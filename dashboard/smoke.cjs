@@ -138,6 +138,10 @@ const server = spawn(process.execPath, [
   if (await page.getByText("DATOS SIMULADOS").count()) {
     throw Error("demo leaked");
   }
+  if (
+    !(await page.getByRole("button", { name: "Incidentes", exact: true })
+      .isDisabled())
+  ) throw Error("nav enabled without session");
   await page.getByLabel("Correo", { exact: true }).fill(
     "fixture@example.invalid",
   );
@@ -152,7 +156,7 @@ const server = spawn(process.execPath, [
     path: path.join(__dirname, "../docs/dashboard-desktop.png"),
     fullPage: true,
   });
-  await page.getByRole("button", { name: "◇ Incidentes", exact: true }).click();
+  await page.getByRole("button", { name: "Incidentes", exact: true }).click();
   await page.getByLabel("Buscar registros").fill("sin coincidencia");
   await page.getByText("No hay registros para esta consulta.").waitFor();
   await page.getByLabel("Buscar registros").fill("");
@@ -167,7 +171,26 @@ const server = spawn(process.execPath, [
   if (mutation.operation !== "updateSupportCase" || !mutation.data.reason) {
     throw Error("mutation reason");
   }
-  await page.getByLabel("Tema", { exact: true }).selectOption("AUTUMN");
+  await page.getByRole("button", { name: "Alertas", exact: true }).click();
+  await page.getByRole("button", { name: "Abrir", exact: true }).click();
+  await page.getByRole("dialog").waitFor();
+  await page.getByLabel("Título", { exact: true }).fill("Aviso de prueba");
+  await page.getByLabel("Mensaje", { exact: true }).fill("Contenido del aviso");
+  await page.getByLabel("Motivo", { exact: true }).fill(
+    "Verificación automatizada del aviso",
+  );
+  mutation = undefined;
+  await page.getByRole("button", { name: "Guardar cambio", exact: true })
+    .click();
+  await page.getByText("Vas a enviar un aviso a Participante.").waitFor();
+  if (mutation) throw Error("notice sent before confirmation");
+  await page.getByRole("button", {
+    name: "Confirmar y enviar aviso",
+    exact: true,
+  }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  if (mutation.operation !== "notifyUser") throw Error("notice not sent");
+  await page.getByLabel("Temporada", { exact: true }).selectOption("AUTUMN");
   await page.getByLabel("Apariencia", { exact: true }).selectOption("DARK");
   if (
     await page.evaluate(() =>
@@ -175,9 +198,9 @@ const server = spawn(process.execPath, [
         .trim()
     ) !== "#FFB68A"
   ) throw Error("theme mismatch");
-  await page.getByLabel("Tema", { exact: true }).selectOption("SUMMER");
+  await page.getByLabel("Temporada", { exact: true }).selectOption("SUMMER");
   await page.getByLabel("Apariencia", { exact: true }).selectOption("LIGHT");
-  await page.getByRole("button", { name: "▣ Resumen", exact: true }).click();
+  await page.getByRole("button", { name: "Resumen", exact: true }).click();
   await page.getByRole("heading", { name: "Casos recientes", exact: true })
     .waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -188,6 +211,13 @@ const server = spawn(process.execPath, [
   if (
     await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   ) throw Error("overflow");
+  if (
+    await page.getByRole("button", { name: "Incidentes", exact: true })
+      .isVisible()
+  ) throw Error("mobile nav not collapsed");
+  await page.getByRole("button", { name: "Secciones", exact: true }).click();
+  await page.getByRole("button", { name: "Incidentes", exact: true })
+    .waitFor();
   await page.getByRole("button", { name: "Cerrar sesión", exact: true })
     .click();
   if ((await page.locator("#view").innerText()).trim()) {
@@ -197,7 +227,7 @@ const server = spawn(process.execPath, [
   await browser.close();
   server.kill();
   console.log(
-    "PASS: authenticated fixture, production login, case search/detail/update reason, exact seasonal palette, mobile, logout clearing and no JS exceptions",
+    "PASS: nav disabled without session, authenticated fixture, production login, case search/detail/update reason, notice two-step confirmation, exact seasonal palette, mobile collapsible nav, logout clearing and no JS exceptions",
   );
 })().catch((e) => {
   server.kill();

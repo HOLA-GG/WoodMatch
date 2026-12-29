@@ -30,7 +30,20 @@ let auth,
   page = "Resumen",
   generation = 0,
   authorized = false,
+  renderedPage = null,
   sessionVersion = 0;
+// Lecturas cacheadas 30 s y deduplicadas en vuelo: recorrer módulos no debe
+// agotar la cuota del servidor (30/min en woodmatch-admin) ni un 429 debe
+// borrar la última tabla visible. Las mutaciones invalidan la caché.
+const readOperations = new Set([
+  "summary",
+  "publications",
+  "users",
+  "audit",
+  "cases",
+  "caseDetails",
+]);
+const responseCache = new Map(), inFlight = new Map();
 const day = 86400000;
 $("from").value = new Date(Date.now() - 90 * day).toISOString().slice(0, 10);
 $("to").value = new Date().toISOString().slice(0, 10);
@@ -39,10 +52,23 @@ function clear() {
   generation++;
   sessionVersion++;
   authorized = false;
+  renderedPage = null;
+  responseCache.clear();
+  inFlight.clear();
   $("view").replaceChildren();
   $("filters").hidden = true;
   $("detail").close();
   $("detailContent").replaceChildren();
+}
+// UX-01: sin sesión las secciones se ven deshabilitadas (también para
+// teclado) en vez de parecer activas sin navegar.
+function setNavEnabled(enabled) {
+  document.querySelectorAll("nav button").forEach((b) => {
+    b.disabled = !enabled;
+    if (enabled) b.removeAttribute("title");
+    else b.title = "Requiere iniciar sesión";
+  });
+  $("navNote").hidden = enabled;
 }
 function setBusy(form, busy) {
   form.querySelectorAll("button,input,select,textarea").forEach((n) =>
@@ -50,6 +76,21 @@ function setBusy(form, busy) {
   );
 }
 async function api(operation, data = {}) {
+  if (!readOperations.has(operation)) return apiRequest(operation, data);
+  const key = operation + JSON.stringify(data),
+    cached = responseCache.get(key);
+  if (cached && Date.now() - cached.at < 30000) return cached.body;
+  if (inFlight.has(key)) return inFlight.get(key);
+  const request = apiRequest(operation, data)
+    .then((body) => {
+      responseCache.set(key, { at: Date.now(), body });
+      return body;
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+async function apiRequest(operation, data = {}) {
   if (!auth?.currentUser) throw Error("Inicia sesión para continuar.");
   const requestSession = sessionVersion, requestUid = auth.currentUser.uid;
   const token = await auth.currentUser.getIdToken();
@@ -63,17 +104,28 @@ async function api(operation, data = {}) {
     cache: "no-store",
     signal: AbortSignal.timeout(operation === "deleteUser" ? 120000 : 30000),
   });
-  const body = await response.json();
+  const body = await response.json().catch(() => ({}));
   if (
     requestSession !== sessionVersion || auth.currentUser?.uid !== requestUid
   ) throw Error("La sesión cambió.");
   if (!response.ok) {
     if ([401, 403].includes(response.status)) {
       clear();
+      setNavEnabled(false);
+      $("login").hidden = false;
+      $("logout").hidden = true;
       message(body.error || "Vuelve a iniciar sesión.");
     }
-    throw Error(body.error || "No se pudo completar la operación.");
+    // Un 429 es cuota, no pérdida de sesión: no se limpia el estado y la
+    // vista conserva los últimos datos (ver render()).
+    throw Error(
+      body.error ||
+        (response.status === 429
+          ? "Espera un minuto antes de volver a consultar."
+          : "No se pudo completar la operación."),
+    );
   }
+  if (!readOperations.has(operation)) responseCache.clear();
   return body.data;
 }
 function card(title, value, caption) {
@@ -109,7 +161,7 @@ function open(title) {
   $("detail").showModal();
   return $("detailContent");
 }
-function actionForm(container, operation, data, fields, destructive = false) {
+function actionForm(container, operation, data, fields, destructive = false, confirmSummary = null) {
   const f = el("form", undefined, "operation-form");
   const inputs = fields(f), reason = field(f, "Motivo", "textarea");
   reason.required = true;
@@ -132,6 +184,18 @@ function actionForm(container, operation, data, fields, destructive = false) {
   }
   const result = el("p", undefined, "form-result");
   result.setAttribute("role", "status");
+  // UX-08: enviar un aviso exige ver el resumen (destinatario, contenido y
+  // permiso) y confirmar explícitamente; editar cualquier campo reinicia
+  // la confirmación para que el resumen confirmado sea el que se envía.
+  let confirmed = false;
+  if (confirmSummary) {
+    f.addEventListener("input", () => {
+      if (!confirmed) return;
+      confirmed = false;
+      submit.textContent = "Guardar cambio";
+      result.textContent = "";
+    });
+  }
   const submit = el(
     "button",
     destructive ? "Eliminar cuenta" : "Guardar cambio",
@@ -141,11 +205,18 @@ function actionForm(container, operation, data, fields, destructive = false) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (!f.reportValidity()) return;
+    const values = Object.fromEntries(
+      Object.entries(inputs).map(([k, n]) => [k, n.value]),
+    );
+    if (confirmSummary && !confirmed) {
+      confirmed = true;
+      result.textContent = confirmSummary(values, reason.value);
+      submit.textContent = "Confirmar y enviar aviso";
+      submit.focus();
+      return;
+    }
     setBusy(f, true);
     try {
-      const values = Object.fromEntries(
-        Object.entries(inputs).map(([k, n]) => [k, n.value]),
-      );
       await api(operation, {
         ...data,
         ...values,
@@ -309,6 +380,12 @@ function userDetail(r) {
       title: field(f, "Título"),
       body: field(f, "Mensaje", "textarea"),
     }),
+    false,
+    (values, reason) =>
+      `Vas a enviar un aviso a ${r.name}. Título: «${values.title}». ` +
+      `Mensaje: «${values.body}». Motivo registrado: «${reason}». ` +
+      "Se enviará con tu sesión administrativa y el servidor verificará " +
+      "el permiso. Pulsa «Confirmar y enviar aviso» para enviarlo.",
   );
   box.append(el("h3", "Eliminar cuenta"));
   actionForm(box, "deleteUser", { id: r.uid }, () => ({}), true);
@@ -316,7 +393,13 @@ function userDetail(r) {
 async function render() {
   const run = ++generation;
   const view = $("view");
-  view.replaceChildren(el("p", "Cargando…"));
+  // Al recargar el mismo módulo con sesión autorizada se conserva su última
+  // tabla mientras carga y si la consulta falla (p. ej. 429). Al cambiar de
+  // módulo se muestra "Cargando…": la tabla anterior no debe seguir visible
+  // ni interactuable como si fuera la del módulo nuevo.
+  const keepView = authorized && renderedPage === page;
+  if (!keepView) view.replaceChildren(el("p", "Cargando…"));
+  else message("Cargando…");
   try {
     let body;
     if (page === "Resumen" || page === "Servicios TI") {
@@ -334,6 +417,7 @@ async function render() {
       );}
     if (run !== generation) return;
     authorized = true;
+    renderedPage = page;
     $("filters").hidden = !(page === "Resumen" || page === "Servicios TI");
     view.replaceChildren(el("h2", page));
     if (page === "Resumen") {
@@ -460,6 +544,12 @@ async function render() {
                 title: field(f, "Título"),
                 body: field(f, "Mensaje", "textarea"),
               }),
+              false,
+              (values, reason) =>
+      `Vas a enviar un aviso a ${r.name}. Título: «${values.title}». ` +
+      `Mensaje: «${values.body}». Motivo registrado: «${reason}». ` +
+      "Se enviará con tu sesión administrativa y el servidor verificará " +
+      "el permiso. Pulsa «Confirmar y enviar aviso» para enviarlo.",
             );
           },
         ),
@@ -476,7 +566,7 @@ async function render() {
     }
   } catch (e) {
     if (run !== generation) return;
-    view.replaceChildren();
+    if (!keepView) view.replaceChildren(el("p", e.message));
     message(e.message);
   }
 }
@@ -495,6 +585,7 @@ async function start() {
     await setPersistence(auth, inMemoryPersistence);
     onAuthStateChanged(auth, (user) => {
       clear();
+      setNavEnabled(!!user);
       $("login").hidden = !!user;
       $("logout").hidden = !user;
       message(user ? "Verificando acceso…" : "Inicia sesión para continuar.");
@@ -550,6 +641,10 @@ for (const b of document.querySelectorAll("nav button")) {
     render();
   };
 }
+$("navToggle").onclick = () => {
+  const nav = $("sections"), open = nav.classList.toggle("open");
+  $("navToggle").setAttribute("aria-expanded", String(open));
+};
 for (const id of ["season", "appearance"]) {
   $(id).value = localStorage.getItem("woodmatch-" + id) || $(id).value;
   $(id).onchange = () => {
